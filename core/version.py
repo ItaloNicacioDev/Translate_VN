@@ -18,4 +18,4 @@ IMPORTANTE: ao publicar uma nova versao...
      (core/updater.py) encontra e baixa sozinho.
 """
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
