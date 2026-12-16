@@ -438,26 +438,6 @@ class Api:
 
             self.translator.set_source_language(source)
 
-            # ---------------------------------------------------------
-            # Teste de conectividade: verifica se o provedor de
-            # traducao responde antes de iniciar a traducao em massa.
-            # Se o Google/etc. estiver bloqueado (rate limit, sem
-            # internet, etc.), avisa o usuario logo em vez de
-            # silenciosamente falhar em todas as 10k+ strings.
-            # ---------------------------------------------------------
-            try:
-                test_ok = self.translator.translate("test")[1]
-            except Exception as e:
-                test_ok = False
-                self.logger.error(f"Teste de tradução falhou: {e}")
-            if not test_ok:
-                raise RuntimeError(
-                    "Provedor de tradução não está respondendo. "
-                    "Verifique sua conexão com a internet ou escolha "
-                    "outro provedor em Configurações > Provedores de "
-                    "Tradução."
-                )
-
             unique_texts = []
             text_to_indices = {}
 
