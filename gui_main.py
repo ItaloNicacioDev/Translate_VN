@@ -15,8 +15,6 @@ Para gerar o .exe da GUI, veja build_gui.bat.
 import sys
 import os
 import threading
-import http.server
-import socketserver
 
 import webview
 
@@ -59,51 +57,26 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(base_path, relative_path)
 
 
-def _serve_ui_local(ui_dir: str) -> str:
-    """Sobe um servidor HTTP local em porta livre servindo o
-    diretorio ui_dir e devolve a URL do index.html.
-
-    Necessario porque carregar o index.html como file:// (url=)
-    impede a injeção da ponte pywebview.api pelo WebView2. Sem a
-    ponte, window.pywebview.api fica undefined e nenhum botao da
-    UI funciona. Servir via http://localhost:PORT/ faz a ponte
-    ser injetada corretamente e os botoes passam a conversar com
-    o backend Python.
-    """
-
-    class _Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=ui_dir, **kwargs)
-
-        def log_message(self, format, *args):
-            pass
-
-    # Encontra uma porta livre
-    with socketserver.TCPServer(("127.0.0.1", 0), _Handler) as httpd:
-        port = httpd.server_address[1]
-
-    # Reabre o servidor na porta encontrada
-    httpd = socketserver.TCPServer(("127.0.0.1", port), _Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-
-    return "http://127.0.0.1:{}/index.html".format(port)
-
-
 def main():
 
     _register_app_mutex()
 
     api = Api()
 
-    # Servir o index.html via HTTP local para que a ponte
-    # pywebview.api seja injetada corretamente pelo WebView2.
-    ui_dir = resource_path("ui")
-    html_url = _serve_ui_local(ui_dir)
+    # Carrega o HTML como texto e injeta via html= (argumento nomeado),
+    # nao como url=. Quando o WebView2 carrega um file:// local, a
+    # ponte pywebview.api nao e' injetada e window.pywebview.api fica
+    # undefined -- daí nenhum botao funcionar. Com html= a ponte e'
+    # injetada corretamente e a UI conversa com o backend Python.
+    # Nao usamos servidor HTTP local para evitar problemas de
+    # firewall/antivirus/bloqueio de rede no ambiente do usuario.
+    html_path = resource_path(os.path.join("ui", "index.html"))
+    with open(html_path, "r", encoding="utf-8") as f:
+        html_content = f.read()
 
     window = webview.create_window(
         "Translate VN",
-        html_url,
+        html=html_content,
         js_api=api,
         width=1180,
         height=760,
