@@ -449,13 +449,20 @@ class Api:
                 test_ok = self.translator.translate("test")[1]
             except Exception as e:
                 test_ok = False
-                self.logger.error(f"Teste de traducao falhou: {e}")
+            try:
+                test_ok = self.translator.translate("test")[1]
+            except Exception as e:
+                test_ok = False
+                self.logger.error(f"Teste de tradução falhou: {e}")
             if not test_ok:
                 raise RuntimeError(
-                    "Provedor de traducao nao esta respondendo. "
-                    "Verifique sua conexao com a internet ou escolha "
-                    "outro provedor em Configuracoes > Provedores de "
-                    "Traducao."
+                    "Provedor de tradução não está respondendo. "
+                    "Verifique sua conexão com a internet ou escolha "
+                    "outro provedor em Configurações > Provedores de "
+                    "Tradução."
+                )
+
+            unique_texts = []
                 )
 
             unique_texts = []
