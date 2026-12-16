@@ -430,8 +430,12 @@ class Translator:
 
             self.logger.error(message)
 
-            if self.fallback_enabled and self._looks_like_block(message):
-
+            if self.fallback_enabled:
+                # Qualquer falha (nao apenas bloqueio/rate-limit) tenta o
+                # proximo provedor na lista de fallback. Isso e' importante
+                # porque alguns provedores (ex: MyMemory nessa versao do
+                # deep-translator) falham com erros que nao sao de bloqueio
+                # mas impedem a traducao de qualquer forma.
                 self._advance_to_fallback_provider(provider_id)
 
             return text, False
