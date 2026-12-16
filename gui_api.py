@@ -449,10 +449,6 @@ class Api:
                 test_ok = self.translator.translate("test")[1]
             except Exception as e:
                 test_ok = False
-            try:
-                test_ok = self.translator.translate("test")[1]
-            except Exception as e:
-                test_ok = False
                 self.logger.error(f"Teste de tradução falhou: {e}")
             if not test_ok:
                 raise RuntimeError(
@@ -460,9 +456,6 @@ class Api:
                     "Verifique sua conexão com a internet ou escolha "
                     "outro provedor em Configurações > Provedores de "
                     "Tradução."
-                )
-
-            unique_texts = []
                 )
 
             unique_texts = []
