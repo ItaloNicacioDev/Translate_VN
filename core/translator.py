@@ -156,6 +156,42 @@ class Translator:
     # nunca colocou.
     DEFAULT_FALLBACK_ORDER = ["google", "mymemory"]
 
+    # MyMemory usa códigos de idioma com região (ex: "pt-PT", "en-GB",
+    # "pt-BR"), não códigos simples ("pt", "en") nem "auto". Quando o
+    # fallback troca para o MyMemory, converte os códigos simples para
+    # o formato que ele aceita.
+    MY_MEMORY_CODE_MAP = {
+        "auto": "en-GB",  # MyMemory não suporta "auto"
+        "en": "en-GB",
+        "pt": "pt-PT",
+        "pt_BR": "pt-BR",
+        "es": "es-ES",
+        "fr": "fr-FR",
+        "de": "de-DE",
+        "it": "it-IT",
+        "ja": "ja-JP",
+        "ko": "ko-KR",
+        "zh": "zh-CN",
+        "zh_CN": "zh-CN",
+        "zh_TW": "zh-TW",
+        "ru": "ru-RU",
+        "ar": "ar-SA",
+        "hi": "hi-IN",
+        "tr": "tr-TR",
+        "pl": "pl-PL",
+        "uk": "uk-UA",
+        "vi": "vi-VN",
+        "th": "th-TH",
+        "id": "id-ID",
+    }
+
+    @staticmethod
+    def _map_for_my_memory(lang: str) -> str:
+        """Converte um código de idioma simples (ex: "pt", "en", "auto")
+        para o formato completo que o MyMemory aceita (ex: "pt-PT", "en-GB").
+        Se não houver mapeamento, devolve o código original."""
+        return Translator.MY_MEMORY_CODE_MAP.get(lang, lang)
+
     # Trechos de mensagem de erro que indicam bloqueio/limite
     # excedido (não um erro genérico de rede ou texto inválido),
     # usados pra decidir quando vale a pena trocar de provedor
@@ -259,8 +295,8 @@ class Translator:
         if provider_id == "mymemory":
 
             return MyMemoryTranslator(
-                source=self.source_language,
-                target=self.target_language
+                source=self._map_for_my_memory(self.source_language),
+                target=self._map_for_my_memory(self.target_language),
             )
 
         if provider_id == "libre":
