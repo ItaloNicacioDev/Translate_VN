@@ -1607,7 +1607,6 @@
     const panel = document.getElementById('translationMemoryPanel');
     const btns = document.querySelectorAll('button[onclick="toggleMemoryPanel()"]');
     memoryPanelOpen = !memoryPanelOpen;
-    const panel = document.getElementById('translationMemoryPanel');
     panel.style.display = memoryPanelOpen ? 'block' : 'none';
     btns.forEach(b => b.classList.toggle('active', memoryPanelOpen));
     if(memoryPanelOpen){
