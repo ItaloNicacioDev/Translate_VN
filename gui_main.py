@@ -15,9 +15,12 @@ Para gerar o .exe da GUI, veja build_gui.bat.
 import sys
 import os
 import threading
+import http.server
+import socketserver
+
 import webview
 
-# Sincroniza a versão entre VERSION (raiz) e core/version.py
+# Sincroniza a versao entre VERSION (raiz) e core/version.py
 # antes de qualquer coisa que use APP_VERSION
 from core.version_sync import sync_if_needed
 sync_if_needed()
@@ -38,8 +41,6 @@ def _register_app_mutex():
 
     try:
         import ctypes
-        # O handle fica aberto ate' o processo terminar (o Windows
-        # libera sozinho) -- nao precisamos guardar/fechar ele.
         ctypes.windll.kernel32.CreateMutexW(None, False, "TranslateVNAppMutex")
     except Exception:
         pass
@@ -58,15 +59,51 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(base_path, relative_path)
 
 
+def _serve_ui_local(ui_dir: str) -> str:
+    """Sobe um servidor HTTP local em porta livre servindo o
+    diretorio ui_dir e devolve a URL do index.html.
+
+    Necessario porque carregar o index.html como file:// (url=)
+    impede a injeção da ponte pywebview.api pelo WebView2. Sem a
+    ponte, window.pywebview.api fica undefined e nenhum botao da
+    UI funciona. Servir via http://localhost:PORT/ faz a ponte
+    ser injetada corretamente e os botoes passam a conversar com
+    o backend Python.
+    """
+
+    class _Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=ui_dir, **kwargs)
+
+        def log_message(self, format, *args):
+            pass
+
+    # Encontra uma porta livre
+    with socketserver.TCPServer(("127.0.0.1", 0), _Handler) as httpd:
+        port = httpd.server_address[1]
+
+    # Reabre o servidor na porta encontrada
+    httpd = socketserver.TCPServer(("127.0.0.1", port), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    return "http://127.0.0.1:{}/index.html".format(port)
+
+
 def main():
 
     _register_app_mutex()
 
     api = Api()
 
+    # Servir o index.html via HTTP local para que a ponte
+    # pywebview.api seja injetada corretamente pelo WebView2.
+    ui_dir = resource_path("ui")
+    html_url = _serve_ui_local(ui_dir)
+
     window = webview.create_window(
         "Translate VN",
-        resource_path(os.path.join("ui", "index.html")),
+        html_url,
         js_api=api,
         width=1180,
         height=760,
@@ -81,9 +118,6 @@ def main():
     api.set_window_getter(lambda: window)
 
     # Checa por atualizacoes em segundo plano pouco depois de abrir
-    # (ver core/updater.py / gui_api.py). O delay evita competir com
-    # o carregamento da primeira tela; so' avisa a UI (pill + modal)
-    # se realmente existir uma versao mais nova publicada.
     threading.Timer(2.0, api.start_background_update_check).start()
 
     webview.start()
