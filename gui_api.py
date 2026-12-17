@@ -1697,6 +1697,48 @@ class Api:
 
         return self._wrap(_cancel, lock=False)
 
+    # ===================================================
+    # Navegação: incorporar site oficial do Hugging Face
+    # ===================================================
+    def set_huggingface_html(self, html_content: str):
+        """Armazena o conteúdo HTML local do TranslateVN para recarga posterior."""
+        self._hf_return_html = html_content
+        return {"ok": True}
+
+    def load_huggingface_models(self):
+        """Carrega o site oficial do Hugging Face (https://huggingface.co/models)
+        dentro da janela pywebview, substituindo a interface local temporariamente."""
+        def _load():
+            window = self._window_getter() if self._window_getter else None
+            if window is None:
+                return {"ok": False, "error": "Janela pywebview não disponível."}
+            try:
+                window.load_url("https://huggingface.co/models")
+                return {"ok": True, "url": "https://huggingface.co/models"}
+            except Exception as exc:
+                self.logger.error(f"Falha ao carregar Hugging Face: {exc}")
+                return {"ok": False, "error": str(exc)}
+
+        return self._wrap(_load, lock=False)
+
+    def load_translatevn_ui(self):
+        """Recarrega a interface local do TranslateVN (HTML armazenado)."""
+        def _load():
+            window = self._window_getter() if self._window_getter else None
+            if window is None:
+                return {"ok": False, "error": "Janela pywebview não disponível."}
+            html = getattr(self, "_hf_return_html", None)
+            if not html:
+                return {"ok": False, "error": "HTML local não armazenado."}
+            try:
+                window.load_html(html)
+                return {"ok": True}
+            except Exception as exc:
+                self.logger.error(f"Falha ao recarregar UI do TranslateVN: {exc}")
+                return {"ok": False, "error": str(exc)}
+
+        return self._wrap(_load, lock=False)
+
     def validate_model_integrity(self, model_path: str, expected_hashes: Optional[dict] = None):
         """Valida integridade de um modelo instalado, com SHA-256 opcional."""
         def _validate():
