@@ -456,7 +456,8 @@ class Api:
                 "language_translation", "pt_BR"
             ).split("_")[0]
 
-            self.translator.set_target_language(target)
+            engine = self.get_active_engine()
+            engine.set_target_language(target)
 
             # Idioma de ORIGEM detectado do projeto (ex: "en", "pt", "ja").
 
@@ -468,7 +469,7 @@ class Api:
 
             source = project.get("language_original") or "auto"
 
-            self.translator.set_source_language(source)
+            engine.set_source_language(source)
 
             unique_texts = []
             text_to_indices = {}
@@ -628,14 +629,14 @@ class Api:
         success_count = 0
         interrupted = False
 
-        translator = self.translator
+        engine = self.get_active_engine()
 
-        while pending_indices and round_number <= translator.MAX_RETRY_ROUNDS:
+        while pending_indices and round_number <= engine.MAX_RETRY_ROUNDS:
 
             if round_number > 0:
 
-                wait = translator.RETRY_BACKOFF_SECONDS[
-                    min(round_number - 1, len(translator.RETRY_BACKOFF_SECONDS) - 1)
+                wait = engine.RETRY_BACKOFF_SECONDS[
+                    min(round_number - 1, len(engine.RETRY_BACKOFF_SECONDS) - 1)
                 ]
 
                 self.logger.warning(
@@ -648,7 +649,7 @@ class Api:
 
             self.logger.info(
                 f"Traduzindo {len(pending_indices)} texto(s) "
-                f"({translator.MAX_WORKERS} em paralelo)..."
+                f"({engine.MAX_WORKERS} em paralelo)..."
             )
 
             still_pending = []
@@ -656,12 +657,12 @@ class Api:
             lock = threading.Lock()
 
             def process(index):
-                time.sleep(translator.REQUEST_DELAY_SECONDS)
-                translated, ok = translator.translate(texts[index])
+                time.sleep(engine.REQUEST_DELAY_SECONDS)
+                translated, ok = engine.translate(texts[index])
                 return index, translated, ok
 
             executor = concurrent.futures.ThreadPoolExecutor(
-                max_workers=translator.MAX_WORKERS
+                max_workers=engine.MAX_WORKERS
             )
 
             cancelled_this_round = False
@@ -712,17 +713,17 @@ class Api:
                                 pass
 
                         if (
-                            completed % translator.BATCH_SIZE == 0
+                            completed % engine.BATCH_SIZE == 0
                             and completed != len(pending_indices)
                         ):
 
                             self.logger.info(
-                                f"Pausa de {translator.BATCH_PAUSE_SECONDS}s "
-                                f"a cada {translator.BATCH_SIZE} linhas, pra "
+                                f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
+                                f"a cada {engine.BATCH_SIZE} linhas, pra "
                                 "evitar bloqueio por uso excessivo..."
                             )
 
-                            time.sleep(translator.BATCH_PAUSE_SECONDS)
+                            time.sleep(engine.BATCH_PAUSE_SECONDS)
 
                     if cancel_event is not None and cancel_event.is_set():
 
@@ -1255,7 +1256,250 @@ class Api:
         return self._wrap(_save)
 
     # ===================================================
+    # Engine de tradução ativo (Google / Local / API)
+    # ===================================================
+    def _apply_saved_translation_engine(self):
+        """
+        Aplica no engine ativo as preferências salvas no config.json
+        (chamado ao iniciar a Api e toda vez que o usuário salva
+        a tela de Engines de Tradução).
+        """
+        config = self.project_manager.config
+
+        engine_id = config.get("translation_engine", "google")
+        if engine_id not in self._engines:
+            engine_id = "google"
+        self._active_engine_id = engine_id
+
+        engine = self._engines[engine_id]
+
+        # Configurações específicas do engine
+        engine_config = config.get("translation_engine_settings", {}) or {}
+
+        if engine_id == "local":
+            local_cfg = config.get("local_ai", {}) or {}
+            engine_config.update(local_cfg)
+
+        if engine_id == "api":
+            api_cfg = config.get("api_ai", {}) or {}
+            engine_config.update(api_cfg)
+            # Se há marcador de chave armazenada, a key está no cofre
+            if api_cfg.get("api_key_stored"):
+                engine.api_key_stored = True
+            # Restaura instruções de contexto narrativo
+            if api_cfg.get("instructions"):
+                engine._instructions = api_cfg["instructions"]
+
+        engine.set_config(engine_config)
+
+        # Define idiomas do projeto atual, se houver
+        project = self._current_project
+        if project:
+            source = project.get("language_original") or "auto"
+            target = project.get("language_translation", "pt_BR").split("_")[0]
+            engine.set_source_language(source)
+            engine.set_target_language(target)
+
+    def get_active_engine(self) -> TranslationEngine:
+        """Retorna a instância do engine de tradução atualmente ativo."""
+        return self._engines.get(self._active_engine_id, self.translator)
+
+    def get_translation_engines(self):
+        """
+        Devolve tudo que a tela de Engines de Tradução precisa:
+        lista de engines, qual está ativo, configurações de cada um
+        e status de instalação de modelos locais.
+        """
+        def _get():
+            config = self.project_manager.config
+            engines_info = []
+            for eid, engine in self._engines.items():
+                engines_info.append({
+                    "id": eid,
+                    "label": engine.engine_label,
+                    "needs_config": engine.needs_config,
+                    "config_fields": engine.config_fields,
+                    "is_active": eid == self._active_engine_id,
+                    "is_ready": engine.is_ready(),
+                    "config": engine.get_config(),
+                })
+
+            # Status dos modelos locais
+            local_models = []
+            for m in self.model_manager.list_available():
+                local_models.append({
+                    "model_id": m.model_id,
+                    "name": m.name,
+                    "languages": m.languages,
+                    "size_mb": m.size_mb,
+                    "ram_mb_estimate": m.ram_mb_estimate,
+                    "license": m.license,
+                    "installed": self.model_manager.is_installed(m.model_id),
+                })
+
+            return {
+                "engines": engines_info,
+                "active_engine": self._active_engine_id,
+                "local_models": local_models,
+                "credential_backend": credential_manager.storage_backend(),
+                "is_windows": credential_manager.is_windows(),
+            }
+
+        return self._wrap(_get)
+
+    def save_translation_engine(
+        self,
+        engine_id: str,
+        engine_settings: dict,
+    ):
+        """
+        Salva a escolha de engine de tradução e suas configurações,
+        aplicando imediatamente.
+        """
+        def _save():
+            if engine_id not in self._engines:
+                raise ValueError(f"Engine de tradução desconhecido: {engine_id}")
+
+            # Se for engine local e não há modelo instalado, avisa
+            if engine_id == "local":
+                model_id = engine_settings.get("model_id", "m2m100_418m_int8")
+                if not self.model_manager.is_installed(model_id):
+                    raise ValueError(
+                        f"Modelo local '{model_id}' não instalado. "
+                        "Use o gerenciador de modelos para instalá-lo primeiro."
+                    )
+
+            self.project_manager.config.update({
+                "translation_engine": engine_id,
+                "translation_engine_settings": engine_settings,
+            })
+
+            # Salva config específica por engine
+            if engine_id == "local":
+                self.project_manager.config.update({
+                    "local_ai": engine_settings,
+                })
+            elif engine_id == "api":
+                self.project_manager.config.update({
+                    "api_ai": engine_settings,
+                })
+
+            self._apply_saved_translation_engine()
+            return {"applied": True, "active_engine": engine_id}
+
+        return self._wrap(_save)
+
+    def engine_status(self, engine_id: str):
+        """Retorna o status detalhado de um engine (pronto / carregando / erro)."""
+        def _get():
+            engine = self._engines.get(engine_id)
+            if not engine:
+                raise ValueError(f"Engine desconhecido: {engine_id}")
+            return {
+                "id": engine_id,
+                "label": engine.engine_label,
+                "is_ready": engine.is_ready(),
+                "needs_config": engine.needs_config,
+                "stats": engine.get_stats() if hasattr(engine, "get_stats") else {},
+            }
+        return self._wrap(_get)
+
+    # ===================================================
+    # Gerenciamento de modelos locais (IA Local)
+    # ===================================================
+    def get_local_models(self):
+        """Lista modelos locais disponíveis e instalados."""
+        def _get():
+            available = []
+            for m in self.model_manager.list_available():
+                available.append({
+                    "model_id": m.model_id,
+                    "name": m.name,
+                    "languages": m.languages,
+                    "size_mb": m.size_mb,
+                    "ram_mb_estimate": m.ram_mb_estimate,
+                    "license": m.license,
+                    "installed": self.model_manager.is_installed(m.model_id),
+                })
+            return {"models": available}
+
+        return self._wrap(_get)
+
+    def install_local_model(self, model_id: str):
+        """
+        Instala (baixa) um modelo local sob demanda do usuário.
+        Não faz download automático.
+        """
+        def _install():
+            if not self.model_manager.is_installed(model_id):
+                result = self.model_manager.download_model(model_id)
+                if not result["ok"]:
+                    raise RuntimeError(result["error"])
+            return {"installed": True, "model_id": model_id}
+
+        return self._wrap(_install, lock=False)
+
+    def remove_local_model(self, model_id: str):
+        """Remove um modelo instalado do disco."""
+        def _remove():
+            result = self.model_manager.remove_model(model_id)
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            return {"removed": True, "model_id": model_id}
+
+        return self._wrap(_remove, lock=False)
+
+    # ===================================================
+    # API Key (cofre seguro - nunca em texto puro)
+    # ===================================================
+    def save_api_key(self, provider: str, api_key: str):
+        """Grava a API Key no cofre seguro (DPAPI/keyring)."""
+        def _save():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            # Define o provedor antes de gravar a chave
+            engine.set_config({"provider": provider})
+            ok = engine.save_api_key(api_key)
+            if not ok:
+                raise RuntimeError("Falha ao gravar a chave no cofre seguro.")
+            return {"saved": True, "provider": provider, "backend": credential_manager.storage_backend()}
+
+        return self._wrap(_save, lock=False)
+
+    def clear_api_key(self, provider: str):
+        """Remove a API Key do cofre seguro."""
+        def _clear():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            engine.set_config({"provider": provider})
+            ok = engine.clear_api_key()
+            if not ok:
+                raise RuntimeError("Falha ao remover a chave do cofre seguro.")
+            return {"cleared": True, "provider": provider}
+
+        return self._wrap(_clear, lock=False)
+
+    def test_api_connection(self, provider: str, model: str, base_url: str = ""):
+        """Testa a conexão com o provedor de API configurado."""
+        def _test():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            engine.set_config({
+                "provider": provider,
+                "model": model,
+                "base_url": base_url,
+            })
+            ok, error = engine.test_connection()
+            return {"ok": ok, "error": error}
+
+        return self._wrap(_test, lock=False)
+
+    # ===================================================
     # Utilitario: escolher pasta via dialogo nativo do SO
+
     # (evita usar <input type=file webkitdirectory>, que no
     # pywebview nao devolve caminho absoluto real do sistema)
     # ===================================================
