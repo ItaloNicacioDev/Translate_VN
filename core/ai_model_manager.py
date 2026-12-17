@@ -15,6 +15,7 @@ NÃO faz download automático. O usuário deve escolher quando baixar.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -135,6 +136,98 @@ class AIModelManager:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self._download_lock = threading.Lock()
         self._cancel_flags: Dict[str, threading.Event] = {}
+        self._download_progress: Dict[str, Dict] = {}
+
+    # --------------------------------------------------------------
+    # Unidades de disco disponíveis (Windows)
+    # --------------------------------------------------------------
+    def get_available_drives(self) -> List[Dict[str, str]]:
+        """Lista unidades de disco disponíveis no Windows."""
+        drives = []
+        if os.name == "nt":
+            try:
+                bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+                for letter in range(26):
+                    if bitmask & (1 << letter):
+                        drive = f"{chr(65 + letter)}:\\"
+                        # Tenta obter o tipo da unidade
+                        drive_type = ctypes.windll.kernel32.GetDriveTypeW(drive)
+                        # 3 = disco fixo, 2 = removível, 4 = rede, 5 = CD-ROM
+                        type_name = {
+                            2: "Removível",
+                            3: "Fixo",
+                            4: "Rede",
+                            5: "CD-ROM",
+                        }.get(drive_type, "Desconhecido")
+                        drives.append({
+                            "letter": chr(65 + letter),
+                            "path": drive,
+                            "type": type_name,
+                        })
+            except Exception as exc:
+                self.logger.error(f"Falha ao listar unidades de disco: {exc}")
+        return drives
+
+    # --------------------------------------------------------------
+    # Validação de integridade do modelo
+    # --------------------------------------------------------------
+    def validate_model(self, model_path: str) -> Dict:
+        """Valida se o caminho aponta para um modelo CTranslate2 válido."""
+        path = Path(model_path)
+        if not path.exists():
+            return {"ok": False, "error": "Caminho não existe."}
+        if not path.is_dir():
+            return {"ok": False, "error": "Caminho não é um diretório."}
+
+        # Verifica arquivos essenciais do CTranslate2
+        model_bin = path / "model.bin"
+        config_json = path / "config.json"
+        vocab = list(path.glob("*.txt")) + list(path.glob("*.model"))
+
+        missing = []
+        if not model_bin.exists():
+            missing.append("model.bin")
+        if not config_json.exists():
+            missing.append("config.json")
+        if not vocab:
+            missing.append("arquivo de vocabulário/tokenizer")
+
+        if missing:
+            return {
+                "ok": False,
+                "error": f"Arquivos ausentes: {', '.join(missing)}",
+            }
+
+        # Tenta ler o config.json para confirmar compatibilidade
+        try:
+            import json as _json
+            with open(config_json, "r", encoding="utf-8") as f:
+                cfg = _json.load(f)
+            return {
+                "ok": True,
+                "error": None,
+                "config": cfg,
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"config.json inválido: {exc}",
+            }
+
+    # --------------------------------------------------------------
+    # Modelo instalado em caminho customizado
+    # --------------------------------------------------------------
+    def is_installed_custom(self, model_path: str) -> bool:
+        """Verifica se um modelo válido existe no caminho informado."""
+        result = self.validate_model(model_path)
+        return result["ok"]
+
+    def model_path_custom(self, model_path: str) -> Optional[Path]:
+        """Retorna Path se o modelo for válido no caminho informado."""
+        path = Path(model_path)
+        if self.validate_model(str(path))["ok"]:
+            return path
+        return None
 
     # --------------------------------------------------------------
     # Catálogo / listagem
@@ -186,19 +279,44 @@ class AIModelManager:
         model_id: str,
         progress_callback: Optional[Callable[[int, int], None]] = None,
         cancel_event: Optional[threading.Event] = None,
+        target_dir_override: Optional[str] = None,
     ) -> Dict:
         """
         Baixa um modelo do Hugging Face para a pasta local.
         Só ocorre quando o usuário solicita explicitamente.
         Retorna dict com ok, error, model_path.
+
+        Se target_dir_override for informado, baixa para esse caminho
+        em vez do padrão (self.models_dir / filename).
         """
         entry = self.CATALOG.get(model_id)
         if entry is None:
             return {"ok": False, "error": f"Modelo não encontrado no catálogo: {model_id}"}
 
-        if self.is_installed(model_id):
-            return {"ok": True, "error": None, "model_path": str(self.model_path(model_id)),
-                    "already_installed": True}
+        # Determina diretório de destino
+        if target_dir_override:
+            target_dir = Path(target_dir_override)
+        else:
+            target_dir = self.models_dir / entry.filename
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        # Se já existe e é válido, não baixa novamente
+        if target_dir_override:
+            if self.is_installed_custom(str(target_dir)):
+                return {
+                    "ok": True,
+                    "error": None,
+                    "model_path": str(target_dir),
+                    "already_installed": True,
+                }
+        else:
+            if self.is_installed(model_id):
+                return {
+                    "ok": True,
+                    "error": None,
+                    "model_path": str(self.model_path(model_id)),
+                    "already_installed": True,
+                }
 
         try:
             from huggingface_hub import snapshot_download
@@ -208,24 +326,38 @@ class AIModelManager:
                 "error": "huggingface_hub não instalado. Instale a dependência para baixar modelos.",
             }
 
-        target_dir = self.models_dir / entry.filename
-        target_dir.mkdir(parents=True, exist_ok=True)
-
         # Marca cancelamento para este modelo
         ev = cancel_event or threading.Event()
         self._cancel_flags[model_id] = ev
+
+        # Guarda callback de progresso
+        if progress_callback:
+            self._download_progress[model_id] = {
+                "callback": progress_callback,
+                "downloaded": 0,
+                "total": 0,
+            }
+
+        def _hf_progress(xfr_bytes: int, total_bytes: int):
+            """Callback do huggingface_hub para progresso."""
+            if model_id in self._download_progress:
+                prog = self._download_progress[model_id]
+                prog["downloaded"] = xfr_bytes
+                prog["total"] = total_bytes
+                cb = prog["callback"]
+                if cb:
+                    try:
+                        cb(xfr_bytes, total_bytes)
+                    except Exception:
+                        pass
 
         try:
             snapshot_download(
                 repo_id=entry.repo_id,
                 local_dir=str(target_dir),
                 local_dir_use_symlinks=False,
-                ignore_patterns=["*.bin", "*.ot", "*.safetensors"],  # só CT2 files? depende do repo
+                ignore_patterns=["*.bin", "*.ot", "*.safetensors"],
             )
-            # NOTE: repositórios CT2 prontos já contêm model.bin. Se o repo
-            # do Hugging Face não for CT2, será necessário converter. Por
-            # enquanto, trabalhamos com repositórios já convertidos ou
-            # avisamos o usuário.
             return {
                 "ok": True,
                 "error": None,
@@ -237,6 +369,7 @@ class AIModelManager:
             return {"ok": False, "error": str(exc)}
         finally:
             self._cancel_flags.pop(model_id, None)
+            self._download_progress.pop(model_id, None)
 
     def cancel_download(self, model_id: str) -> bool:
         ev = self._cancel_flags.get(model_id)
