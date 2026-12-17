@@ -488,7 +488,10 @@
   }
   .review-row .row-actions button:hover{border-color:var(--accent);color:var(--accent);}
   .review-row .row-actions button.danger:hover{border-color:var(--danger);color:var(--danger);}
-</style>
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}</style>
 </head>
 <body>
 <div class="app-shell">
@@ -656,93 +659,30 @@
         <button class="back-btn" onclick="nav('providers')">&larr;</button>
         <h2>Explorar Modelos — Hugging Face</h2>
       </div>
-      <p class="field-hint">Catálogo de modelos de tradução do Hugging Face Hub. Busque, classifique compatibilidade e instale modelos para tradução offline com CTranslate2.</p>
+      <p class="field-hint">Catálogo oficial do Hugging Face Hub (https://huggingface.co/models). Pesquise, descubra e instale modelos de tradução para uso offline com CTranslate2.</p>
 
-      <!-- Barra de busca e filtros -->
-      <div style="margin-bottom:12px; padding:12px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px;">
-        <div style="margin-bottom:8px;">
-          <p class="field-label">Buscar modelos</p>
-          <input type="text" id="hfSearchInput" class="field-input" placeholder="Ex: M2M100, NLLB, Opus-MT, MarianMT..." onkeypress="if(event.key==='Enter') searchHFModels()">
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-small" onclick="filterHFModels('all')">Todos</button>
-          <button class="btn btn-small" onclick="filterHFModels('c2')">Compatíveis CTranslate2</button>
-          <button class="btn btn-small" onclick="filterHFModels('translation')">Tradução</button>
-        </div>
-        <div style="margin-top:8px;">
-          <p class="field-label">Filtros rápidos</p>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-small" id="hfFilterArch">Arquitetura</button>
-            <button class="btn btn-small" id="hfFilterSize">Tamanho</button>
-            <button class="btn btn-small" id="hfFilterLicense">Licença</button>
-          </div>
-        </div>
+      <!-- Indicador de carregamento -->
+      <div id="hfLoadContainer" style="margin-bottom:16px; padding:24px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px; text-align:center;">
+        <div style="display:inline-block; width:24px; height:24px; border:3px solid var(--border-soft); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite;"></div>
+        <div style="margin-top:12px; font-size:14px; color:var(--text-muted);">Carregando o Hugging Face...</div>
       </div>
 
-      <!-- Contador e estado -->
-      <div id="hfCatalogState" style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">
-        Carregando catálogo...
+      <!-- Conteúdo do Hugging Face (carregado dinamicamente) -->
+      <div id="hfContent" style="min-height:600px;"></div>
+
+      <!-- Barra de controle flutuante -->
+      <div class="cta-row" style="gap:8px; margin-top:16px; flex-wrap:wrap;">
+        <button class="btn" onclick="reloadHFPage()">Atualizar página</button>
+        <button class="btn" onclick="openHFSearch()">Pesquisar modelos</button>
+        <button class="btn" onclick="returnToTranslateVN()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">Voltar ao TranslateVN ↗</button>
+        <button class="btn" onclick="pickHFModelFolder()" style="background:var(--success-soft);color:var(--success);border-color:var(--success);">Escolher pasta de modelos</button>
       </div>
 
-      <!-- Grid de cards de modelos -->
-      <div id="hfModelsGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:12px;">
-        <!-- Cards são injetados aqui por JavaScript -->
-      </div>
+      <div id="hfStatusBanner" class="confirm-banner" style="margin-top:8px;"></div>
 
-      <!-- Painel de detalhes e instalação -->
-      <div id="hfModelDetailsCard" style="display:none; margin-top:16px; padding:16px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
-          <div>
-            <h3 id="hfDetailTitle" style="margin:0 0 4px 0; font-size:18px;">Selecionar um modelo</h3>
-            <p id="hfDetailAuthor" style="margin:0 0 8px 0; color:var(--text-muted); font-size:14px;"></p>
-            <a href="#" id="hfDetailRepoLink" target="_blank" style="color:var(--accent); text-decoration:none; font-size:13px;">Ver no Hugging Face ↗</a>
-          </div>
-          <button class="btn" onclick="closeHFDetails()" style="padding:6px 12px; font-size:12px;">Fechar</button>
-        </div>
-
-        <div style="display:flex; gap:16px; margin-bottom:12px;">
-          <div style="flex:1;">
-            <p class="field-label">Descrição</p>
-            <div id="hfDetailDescription" style="font-size:13px; color:var(--text-muted); line-height:1.5;">—</div>
-          </div>
-          <div style="width:200px; display:flex; flex-direction:column; gap:8px;">
-            <p class="field-label">Compatibilidade CTranslate2</p>
-            <div id="hfDetailCompat" style="font-size:13px;">Verificando...</div>
-          </div>
-        </div>
-
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-          <span class="chip" id="hfChipTask">Tarefa: —</span>
-          <span class="chip" id="hfChipSize">Tamanho: —</span>
-          <span class="chip" id="hfChipLicense">Licença: —</span>
-          <span class="chip" id="hfChipDownloads">Downloads: —</span>
-        </div>
-
-        <div class="cta-row" style="gap:8px;">
-          <button class="btn" onclick="installSelectedHFModel()" id="btnInstallHFModel" disabled>Instalar modelo</button>
-          <button class="btn" onclick="viewHFModelPage()" id="btnViewHFPage" disabled>Abrir no Hugging Face</button>
-          <button class="btn" onclick="cancelHFInstall()" id="btnCancelHFInstall" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);display:none;">Cancelar</button>
-        </div>
-
-        <div id="hfModelBanner" class="confirm-banner" style="margin-top:8px;"></div>
-
-        <div style="margin-top:12px;">
-          <p class="field-label">Pasta de destino</p>
-          <div style="display:flex; gap:8px;">
-            <input type="text" id="hfModelPathInput" class="field-input" placeholder="Escolha uma pasta..." readonly>
-            <button class="btn" onclick="pickHFModelFolder()">Escolher pasta</button>
-          </div>
-          <p style="font-size:11px;color:var(--text-faint);margin-top:4px;">Os modelos são baixados para a pasta escolhida, nunca para C:\ como padrão global.</p>
-        </div>
-
-        <div id="hfDownloadProgressContainer" style="margin-top:12px; display:none;">
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">Progresso da instalação</div>
-          <div style="background:var(--bg-input);height:6px;border-radius:3px;overflow:hidden;">
-            <div id="hfDownloadProgress" style="background:var(--accent);height:100%;width:0%;"></div>
-          </div>
-          <div id="hfDownloadStatus" style="font-size:11px;color:var(--text-muted);margin-top:4px;">—</div>
-        </div>
-      </div>
+      <p style="font-size:11px;color:var(--text-faint);margin-top:12px;">
+        ⚠ Nem todo modelo do Hugging Face pode ser instalado pelo TranslateVN. Apenas modelos compatíveis com CTranslate2 (M2M100, NLLB, MarianMT, mBART, etc.) podem ser convertidos e usados offline.
+      </p>
     </div>
   </section><!-- ============================================= -->
 <!-- CONFIGURAÇÃO GROQ API                         -->
@@ -1566,6 +1506,115 @@
     return found ? found.name : (code || '—');
   }
 
+  // ---------- HUGGING FACE INTEGRAÇÃO ----------
+
+  let hfLoaded = false;
+
+  async function loadHuggingFaceModels(){
+    const container = document.getElementById('hfLoadContainer');
+    const content = document.getElementById('hfContent');
+    const status = document.getElementById('hfStatusBanner');
+
+    if(container) container.style.display = '';
+    if(content) content.innerHTML = '';
+    if(status) status.classList.remove('show');
+
+    try{
+      const result = await callApi('load_huggingface_models');
+      if(result && result.ok){
+        hfLoaded = true;
+        if(container) container.style.display = 'none';
+      } else {
+        hfLoaded = false;
+        if(container) container.style.display = 'none';
+        if(status){
+          status.textContent = 'Falha ao carregar o Hugging Face: ' + (result && result.error ? result.error : 'erro desconhecido');
+          status.classList.add('show');
+          status.style.background = 'var(--danger-soft)';
+          status.style.color = 'var(--danger)';
+        }
+      }
+    } catch(e){
+      hfLoaded = false;
+      if(container) container.style.display = 'none';
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+        status.style.background = 'var(--danger-soft)';
+        status.style.color = 'var(--danger)';
+      }
+    }
+  }
+
+  async function returnToTranslateVN(){
+    const status = document.getElementById('hfStatusBanner');
+    if(status) status.classList.remove('show');
+
+    try{
+      const result = await callApi('load_translatevn_ui');
+      if(result && result.ok){
+        hfLoaded = false;
+        // Re-executar nav para providers após recarregar a UI
+        setTimeout(()=> nav('providers'), 100);
+      } else {
+        if(status){
+          status.textContent = 'Falha ao retornar ao TranslateVN: ' + (result && result.error ? result.error : 'erro desconhecido');
+          status.classList.add('show');
+          status.style.background = 'var(--danger-soft)';
+          status.style.color = 'var(--danger)';
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+        status.style.background = 'var(--danger-soft)';
+        status.style.color = 'var(--danger)';
+      }
+    }
+  }
+
+  async function reloadHFPage(){
+    const status = document.getElementById('hfStatusBanner');
+    const container = document.getElementById('hfLoadContainer');
+    if(status) status.classList.remove('show');
+    if(container){ container.style.display = ''; }
+    try{
+      const result = await callApi('load_huggingface_models');
+      if(result && result.ok){
+        hfLoaded = true;
+        if(container) container.style.display = 'none';
+      } else {
+        if(status){
+          status.textContent = 'Falha ao atualizar: ' + (result && result.error ? result.error : 'erro desconhecido');
+          status.classList.add('show');
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+      }
+    } finally {
+      if(container) container.style.display = 'none';
+    }
+  }
+
+  async function openHFSearch(){
+    // O Hugging Face já tem busca integrada; apenas garantir que a página está carregada
+    if(!hfLoaded){
+      await loadHuggingFaceModels();
+    }
+    const status = document.getElementById('hfStatusBanner');
+    if(status){
+      status.textContent = 'Use a busca oficial do Hugging Face na página acima.';
+      status.classList.add('show');
+      status.style.background = 'var(--info-soft)';
+      status.style.color = 'var(--info)';
+      setTimeout(()=>status.classList.remove('show'), 3000);
+    }
+  }
+
   function nav(id){
     document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
     document.getElementById('screen-'+id).classList.add('active');
@@ -1580,8 +1629,8 @@
       loadAILocalConfig();
     }
     if(id==='model-browser'){
-      // Carregar configuração da IA Local para saber se está habilitada
-      loadAILocalConfig();
+      // Carregar o site oficial do Hugging Face dentro da janela
+      loadHuggingFaceModels();
     }
     if(id==='groq-config'){
       loadGroqConfig();
