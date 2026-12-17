@@ -659,26 +659,27 @@
         <button class="back-btn" onclick="nav('providers')">&larr;</button>
         <h2>Explorar Modelos — Hugging Face</h2>
       </div>
-      <p class="field-hint">Catálogo oficial do Hugging Face Hub (https://huggingface.co/models). Pesquise, descubra e instale modelos de tradução para uso offline com CTranslate2.</p>
+      <p class="field-hint">Navegador integrado do Hugging Face Hub (https://huggingface.co/models). Pesquise, descubra e instale modelos de tradução para uso offline com CTranslate2.</p>
 
-      <!-- Indicador de carregamento -->
-      <div id="hfLoadContainer" style="margin-bottom:16px; padding:24px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px; text-align:center;">
-        <div style="display:inline-block; width:24px; height:24px; border:3px solid var(--border-soft); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite;"></div>
-        <div style="margin-top:12px; font-size:14px; color:var(--text-muted);">Carregando o Hugging Face...</div>
+      <!-- BARRA DE NAVEGACAO DO TRANSLATEVN (sempre visível acima do WebView) -->
+      <div id="hfNavBar" style="display:flex; align-items:center; gap:8px; padding:12px 16px; background:var(--bg-card); border:1px solid var(--border-soft); border-bottom:none; border-radius:6px 6px 0 0; margin-bottom:0;">
+        <button class="btn btn-small" onclick="hfBack()" id="btnHfBack" disabled>&#8592; Anterior</button>
+        <button class="btn btn-small" onclick="hfForward()" id="btnHfForward" disabled>Próxima &#8594;</button>
+        <button class="btn btn-small" onclick="hfRefresh()" id="btnHfRefresh">&#8635; Atualizar</button>
+        <button class="btn btn-small" onclick="hfClose()" id="btnHfClose" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">&#10006; Fechar navegador</button>
+        <div id="hfUrlDisplay" style="flex:1; font-size:11px; color:var(--text-faint); font-family:monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
+        <button class="btn btn-small" onclick="returnToTranslateVN()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">&#8592; Voltar ao TranslateVN</button>
       </div>
 
-      <!-- Conteúdo do Hugging Face (carregado dinamicamente) -->
-      <div id="hfContent" style="min-height:600px;"></div>
-
-      <!-- Barra de controle flutuante -->
-      <div class="cta-row" style="gap:8px; margin-top:16px; flex-wrap:wrap;">
-        <button class="btn" onclick="reloadHFPage()">Atualizar página</button>
-        <button class="btn" onclick="openHFSearch()">Pesquisar modelos</button>
-        <button class="btn" onclick="returnToTranslateVN()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">Voltar ao TranslateVN ↗</button>
-        <button class="btn" onclick="pickHFModelFolder()" style="background:var(--success-soft);color:var(--success);border-color:var(--success);">Escolher pasta de modelos</button>
+      <!-- Area de status do navegador HF -->
+      <div id="hfBrowserStatus" style="padding:12px 16px; background:var(--bg-input); border:1px solid var(--border-soft); border-top:none; border-radius:0 0 6px 6px; min-height:400px; display:flex; align-items:center; justify-content:center; flex-direction:column;">
+        <div id="hfLoadContainer" style="text-align:center;">
+          <div style="display:inline-block; width:24px; height:24px; border:3px solid var(--border-soft); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite;"></div>
+          <div style="margin-top:12px; font-size:14px; color:var(--text-muted);">Iniciando navegador Hugging Face...</div>
+        </div>
       </div>
 
-      <div id="hfStatusBanner" class="confirm-banner" style="margin-top:8px;"></div>
+      <div id="hfStatusBanner" class="confirm-banner" style="margin-top:12px;"></div>
 
       <p style="font-size:11px;color:var(--text-faint);margin-top:12px;">
         ⚠ Nem todo modelo do Hugging Face pode ser instalado pelo TranslateVN. Apenas modelos compatíveis com CTranslate2 (M2M100, NLLB, MarianMT, mBART, etc.) podem ser convertidos e usados offline.
@@ -1510,25 +1511,126 @@
 
   let hfLoaded = false;
 
-  async function loadHuggingFaceModels(){
-    const container = document.getElementById('hfLoadContainer');
-    const content = document.getElementById('hfContent');
-    const status = document.getElementById('hfStatusBanner');
+  // ---------- CONTROLES DO NAVEGADOR HUGGING FACE ----------
 
-    if(container) container.style.display = '';
-    if(content) content.innerHTML = '';
+  async function hfBack(){
+    const status = document.getElementById('hfStatusBanner');
     if(status) status.classList.remove('show');
+    try{
+      const result = await callApi('hf_back');
+      if(result && !result.ok){
+        if(status){
+          status.textContent = result.error || 'Não foi possível voltar.';
+          status.classList.add('show');
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+      }
+    }
+  }
+
+  async function hfForward(){
+    const status = document.getElementById('hfStatusBanner');
+    if(status) status.classList.remove('show');
+    try{
+      const result = await callApi('hf_forward');
+      if(result && !result.ok){
+        if(status){
+          status.textContent = result.error || 'Não foi possível avançar.';
+          status.classList.add('show');
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+      }
+    }
+  }
+
+  async function hfRefresh(){
+    const status = document.getElementById('hfStatusBanner');
+    if(status) status.classList.remove('show');
+    try{
+      const result = await callApi('hf_refresh');
+      if(result && !result.ok){
+        if(status){
+          status.textContent = result.error || 'Não foi possível atualizar.';
+          status.classList.add('show');
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+      }
+    }
+  }
+
+  async function hfClose(){
+    const status = document.getElementById('hfStatusBanner');
+    const navBar = document.getElementById('hfNavBar');
+    const loadContainer = document.getElementById('hfLoadContainer');
+    const browserStatus = document.getElementById('hfBrowserStatus');
+    if(status) status.classList.remove('show');
+
+    try{
+      const result = await callApi('hf_close');
+      if(result && result.ok){
+        hfLoaded = false;
+        if(navBar) navBar.style.display = 'none';
+        if(loadContainer) loadContainer.style.display = '';
+        if(browserStatus){
+          browserStatus.style.display = '';
+          browserStatus.innerHTML = '<div style="text-align:center;"><div style="display:inline-block; width:24px; height:24px; border:3px solid var(--border-soft); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite;"></div><div style="margin-top:12px; font-size:14px; color:var(--text-muted);">Navegador fechado. Clique em "Pesquisar modelos" para reabrir.</div></div>';
+        }
+        if(status){
+          status.textContent = 'Navegador Hugging Face fechado.';
+          status.classList.add('show');
+          status.style.background = 'var(--info-soft)';
+          status.style.color = 'var(--info)';
+          setTimeout(()=>status.classList.remove('show'), 2000);
+        }
+      }
+    } catch(e){
+      if(status){
+        status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        status.classList.add('show');
+      }
+    }
+  }
+
+  async function loadHuggingFaceModels(){
+    const status = document.getElementById('hfStatusBanner');
+    const loadContainer = document.getElementById('hfLoadContainer');
+    const navBar = document.getElementById('hfNavBar');
+    const urlDisplay = document.getElementById('hfUrlDisplay');
+    const browserStatus = document.getElementById('hfBrowserStatus');
+
+    if(status) status.classList.remove('show');
+    if(loadContainer) loadContainer.style.display = '';
+    if(navBar) navBar.style.display = 'none';
+    if(browserStatus) browserStatus.style.display = '';
 
     try{
       const result = await callApi('load_huggingface_models');
       if(result && result.ok){
         hfLoaded = true;
-        if(container) container.style.display = 'none';
+        if(loadContainer) loadContainer.style.display = 'none';
+        if(navBar) navBar.style.display = '';
+        if(browserStatus){
+          browserStatus.style.display = 'none';
+          browserStatus.innerHTML = '<div style="text-align:center; color:var(--text-muted); font-size:12px;">Navegador Hugging Face aberto em janela separada. Use os controles acima para navegar.</div>';
+        }
+        if(urlDisplay) urlDisplay.textContent = 'https://huggingface.co/models';
       } else {
         hfLoaded = false;
-        if(container) container.style.display = 'none';
+        if(loadContainer) loadContainer.style.display = 'none';
         if(status){
-          status.textContent = 'Falha ao carregar o Hugging Face: ' + (result && result.error ? result.error : 'erro desconhecido');
+          status.textContent = 'Falha ao abrir o navegador Hugging Face: ' + (result && result.error ? result.error : 'erro desconhecido');
           status.classList.add('show');
           status.style.background = 'var(--danger-soft)';
           status.style.color = 'var(--danger)';
@@ -1536,7 +1638,7 @@
       }
     } catch(e){
       hfLoaded = false;
-      if(container) container.style.display = 'none';
+      if(loadContainer) loadContainer.style.display = 'none';
       if(status){
         status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
         status.classList.add('show');
@@ -1576,38 +1678,43 @@
 
   async function reloadHFPage(){
     const status = document.getElementById('hfStatusBanner');
-    const container = document.getElementById('hfLoadContainer');
     if(status) status.classList.remove('show');
-    if(container){ container.style.display = ''; }
+
     try{
-      const result = await callApi('load_huggingface_models');
+      const result = await callApi('hf_refresh');
       if(result && result.ok){
-        hfLoaded = true;
-        if(container) container.style.display = 'none';
+        if(status){
+          status.textContent = 'Página atualizada.';
+          status.classList.add('show');
+          status.style.background = 'var(--info-soft)';
+          status.style.color = 'var(--info)';
+          setTimeout(()=>status.classList.remove('show'), 2000);
+        }
       } else {
         if(status){
           status.textContent = 'Falha ao atualizar: ' + (result && result.error ? result.error : 'erro desconhecido');
           status.classList.add('show');
+          status.style.background = 'var(--danger-soft)';
+          status.style.color = 'var(--danger)';
         }
       }
     } catch(e){
       if(status){
         status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
         status.classList.add('show');
+        status.style.background = 'var(--danger-soft)';
+        status.style.color = 'var(--danger)';
       }
-    } finally {
-      if(container) container.style.display = 'none';
     }
   }
 
   async function openHFSearch(){
-    // O Hugging Face já tem busca integrada; apenas garantir que a página está carregada
     if(!hfLoaded){
       await loadHuggingFaceModels();
     }
     const status = document.getElementById('hfStatusBanner');
     if(status){
-      status.textContent = 'Use a busca oficial do Hugging Face na página acima.';
+      status.textContent = 'Use a busca oficial do Hugging Face na janela do navegador.';
       status.classList.add('show');
       status.style.background = 'var(--info-soft)';
       status.style.color = 'var(--info)';
