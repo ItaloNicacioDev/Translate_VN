@@ -1433,6 +1433,31 @@ class Api:
 
         return self._wrap(_remove, lock=False)
 
+    def search_hf_models(
+        self,
+        search: Optional[str] = None,
+        author: Optional[str] = None,
+        task: Optional[str] = None,
+        limit: int = 50,
+    ):
+        """
+        Busca modelos no Hugging Face Hub para o browser de modelos.
+        Retorna dict com ok, data (lista de modelos), error.
+        """
+        def _search():
+            try:
+                results = self.model_manager.search_hf_models(
+                    search=search,
+                    author=author,
+                    task=task,
+                    limit=limit,
+                )
+                return {"ok": True, "data": results, "error": None}
+            except Exception as exc:
+                return {"ok": False, "data": [], "error": str(exc)}
+
+        return self._wrap(_search)
+
     # ===================================================
     # IA Local - configuração persistente (habilitado, caminho)
     # ===================================================
