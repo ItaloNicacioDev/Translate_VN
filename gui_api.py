@@ -1490,16 +1490,13 @@ class Api:
 
     def install_local_model_to_path(self, model_id: str, target_path: str):
         """
-        Instala (baixa) um modelo em caminho especifico escolhido pelo usuario.
-        Nao faz download automatico.
+        Instala (baixa e converte) um modelo em caminho específico
+        escolhido pelo usuário. Não faz download automático.
+        A instalação é independente da habilitação da IA Local:
+        instalação, habilitação e carregamento são operações separadas.
         """
         def _install():
-            if not self.ai_local.is_enabled():
-                raise RuntimeError(
-                    "IA Local esta desabilitada. Habilite-a antes de instalar o modelo."
-                )
-
-            result = self.model_manager.download_model(
+            result = self.model_manager.install_model_complete(
                 model_id,
                 target_dir_override=target_path,
             )
@@ -1515,10 +1512,46 @@ class Api:
                 "installed": True,
                 "model_id": model_id,
                 "path": target_path,
+                "commit_hash": result.get("commit_hash"),
             }
 
         return self._wrap(_install, lock=False)
 
+    def cancel_model_installation(self, model_id: str):
+        """Cancela download e/ou conversão de um modelo em andamento."""
+        def _cancel():
+            self.model_manager.cancel_download(model_id)
+            self.model_manager.cancel_conversion(model_id)
+            return {"cancelled": True, "model_id": model_id}
+
+        return self._wrap(_cancel, lock=False)
+
+    def validate_model_integrity(self, model_path: str, expected_hashes: Optional[dict] = None):
+        """Valida integridade de um modelo instalado, com SHA-256 opcional."""
+        def _validate():
+            result = self.model_manager.validate_model_with_sha256(
+                model_path,
+                expected_hashes=expected_hashes,
+            )
+            return result
+
+        return self._wrap(_validate)
+
+    def get_model_commit_hash(self, model_id: str):
+        """Retorna o commit hash armazenado para um modelo instalado."""
+        def _get():
+            entry = self.model_manager.CATALOG.get(model_id)
+            if not entry:
+                return {"ok": False, "error": "Modelo não encontrado no catálogo."}
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "commit_hash": entry.commit_hash,
+                "installed": entry.installed,
+                "local_path": str(entry.local_path) if entry.local_path else None,
+            }
+
+        return self._wrap(_get)
 
     # ===================================================
     # API Key (cofre seguro - nunca em texto puro)
