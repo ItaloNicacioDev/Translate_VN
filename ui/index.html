@@ -776,11 +776,20 @@
           </select>
         </div>
 
+        <!-- Indicador de estado da credencial -->
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Estado da credencial</p>
+          <div id="groqCredentialStatus" style="font-size:11px;color:var(--text-muted);">
+            Verificando credencial...
+          </div>
+        </div>
+
         <div class="cta-row" style="gap:8px;">
           <button class="btn" onclick="saveGroqApiKey()" id="btnSaveGroqKey">Salvar chave de API</button>
           <button class="btn" onclick="testGroqConnection()" id="btnTestGroq">Testar conexão</button>
           <button class="btn" onclick="listGroqModels()" id="btnListGroqModels">Atualizar lista de modelos</button>
           <button class="btn" onclick="clearGroqApiKey()" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Limpar chave</button>
+          <button class="btn" onclick="openGroqConsole()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">Criar API Key na Groq ↗</button>
         </div>
         <div id="groqActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
         <p id="groqEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
@@ -2977,21 +2986,40 @@
     const result = await callApi('get_local_ai_config');
     if(!result) return;
 
-    // O engine Groq é consultado separadamente
+    // Verificar estado da credencial no cofre
+    const credStatus = document.getElementById('groqCredentialStatus');
     const status = document.getElementById('groqEngineStatus');
-    if(status){
-      // Verificar se há chave armazenada
-      const keyResult = await callApi('test_groq_connection');
-      if(keyResult && keyResult.ok){
-        status.textContent = 'Groq API: configurada e funcionando.';
-        status.style.color = 'var(--success)';
+    const modelSelect = document.getElementById('groqModelSelect');
+
+    try{
+      const credResult = await callApi('get_groq_credential_status');
+      if(credResult && credResult.stored){
+        if(credStatus){
+          credStatus.textContent = 'Chave salva no cofre (' + credResult.backend + ').';
+          credStatus.style.color = 'var(--success)';
+        }
+        if(status){
+          status.textContent = 'Groq API: chave configurada.';
+          status.style.color = 'var(--success)';
+        }
       } else {
-        status.textContent = 'Groq API: não configurada.';
-        status.style.color = 'var(--text-faint)';
+        if(credStatus){
+          credStatus.textContent = 'Nenhuma chave configurada.';
+          credStatus.style.color = 'var(--text-faint)';
+        }
+        if(status){
+          status.textContent = 'Groq API: não configurada.';
+          status.style.color = 'var(--text-faint)';
+        }
+      }
+    } catch(e){
+      if(credStatus){
+        credStatus.textContent = 'Erro ao verificar credencial.';
+        credStatus.style.color = 'var(--danger)';
       }
     }
 
-    const modelSelect = document.getElementById('groqModelSelect');
+    // Carregar modelos se houver chave
     if(modelSelect){
       modelSelect.innerHTML = '<option value="">Carregando modelos...</option>';
       const modelsResult = await callApi('get_groq_models');
@@ -3077,6 +3105,20 @@
       if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
     } finally {
       if(btn){ btn.disabled = false; btn.textContent = 'Testar conexão'; }
+    }
+  }
+
+  async function openGroqConsole(){
+    const result = await callApi('open_groq_console');
+    if(result && result.opened){
+      const banner = document.getElementById('groqActionBanner');
+      if(banner){
+        banner.textContent = 'Abrindo console da Groq no navegador...';
+        banner.classList.add('show');
+        banner.style.background = 'var(--info-soft)';
+        banner.style.color = 'var(--info)';
+        setTimeout(()=>banner.classList.remove('show'), 2000);
+      }
     }
   }
 
