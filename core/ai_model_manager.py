@@ -8,15 +8,16 @@ Responsabilidades:
   - Listar modelos já instalados localmente.
   - Baixar um modelo (sob demanda, apenas quando o usuário solicitar).
   - Converter PyTorch → CTranslate2 INT8 via ct2-transformers-converter.
-  - Validar integridade (SHA-256, arquivos essenciais, revisão imutável).
-  - Cancelamento real de download e conversão (subprocesso do Windows).
+  - Validar integridade (SHA-256 dos arquivos originais + validação estrutural CTranslate2).
+  - Cancelamento de download e conversão (subprocesso do Windows).
   - Limpeza segura de arquivos temporários.
-  - Instalação atômica (diretório temporário + substituição).
+  - Instalação transacional com backup e rollback.
   - Registro de revisão (commit hash) dos modelos instalados.
 
 NÃO faz download automático. O usuário deve escolher quando baixar.
 NÃO inventa hashes de autenticidade: SHA-256 vem do repositório/manifesto,
 nunca calculado localmente como "prova de autenticidade".
+NÃO usa %TEMP% global: temporários são criados no mesmo volume do destino final.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ import shutil
 import subprocess
 import threading
 import tempfile
-import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -195,6 +195,7 @@ class AIModelManager:
         self._conversion_processes: Dict[str, subprocess.Popen] = {}
         self._temp_dirs: Dict[str, Path] = {}
         self._temp_conversion_dirs: Dict[str, Path] = {}
+        self._backup_dirs: Dict[str, Path] = {}
 
     # --------------------------------------------------------------
     # Unidades de disco disponíveis (Windows)
@@ -225,10 +226,42 @@ class AIModelManager:
         return drives
 
     # --------------------------------------------------------------
+    # Helpers de diretório de trabalho (mesmo volume do destino)
+    # --------------------------------------------------------------
+    def _get_work_dir(self, final_dir: Path, prefix: str) -> Path:
+        """
+        Cria um diretório temporário no mesmo volume/pai do destino final.
+
+        Isso garante que:
+        - Temporários não sejam criados em %TEMP% (geralmente C:).
+        - A promoção final (os.replace) opere no mesmo volume, sem
+          depender de shutil.move entre volumes.
+        """
+        parent = final_dir.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        work_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(parent)))
+        return work_dir
+
+    def _atomic_replace(self, src: Path, dst: Path) -> None:
+        """
+        Promove src para dst de forma atômica no mesmo volume.
+
+        Usa os.replace() (mesmo volume, atômico). Não faz fallback silencioso
+        para shutil.move() porque isso mascararia erros de promoção e
+        comprometreria a garantia transacional.
+        """
+        os.replace(str(src), str(dst))
+
+    # --------------------------------------------------------------
     # Validação de integridade do modelo
     # --------------------------------------------------------------
     def validate_model(self, model_path: str) -> Dict:
-        """Valida se o caminho aponta para um modelo CTranslate2 válido."""
+        """
+        Valida se o caminho aponta para um modelo CTranslate2 válido.
+
+        Esta é a validação ESTRUTURAL do modelo convertido (após conversão).
+        Não verifica autenticidade criptográfica dos arquivos originais.
+        """
         path = Path(model_path)
         if not path.exists():
             return {"ok": False, "error": "Caminho não existe."}
@@ -271,46 +304,76 @@ class AIModelManager:
                 "error": f"config.json inválido: {exc}",
             }
 
-    def validate_model_with_sha256(
+    def validate_source_integrity(
         self,
         model_path: str,
         expected_hashes: Optional[Dict[str, str]] = None,
     ) -> Dict:
         """
-        Valida integridade do modelo com SHA-256 quando hashes esperados
-        são fornecidos (ex: manifesto do repositório oficial).
+        Valida integridade dos ARQUIVOS ORIGINAIS (pré-conversão) com SHA-256.
 
-        NÃO inventa hashes: se expected_hashes não for fornecido, apenas
-        valida a presença de arquivos (mesmo comportamento de validate_model).
+        Compara hashes reais dos arquivos baixados com hashes esperados
+        obtidos de fonte confiável (Git LFS metadata da Hugging Face API).
+
+        NÃO calcula hashes localmente como prova de autenticidade.
+        Se expected_hashes não for fornecido, retorna source_integrity_verified=False
+        e informa que a autenticidade não foi verificada.
+
+        Retorna dict com:
+          - ok: True se todos os arquivos existem e hashes conferem (ou sem hashes esperados)
+          - error: mensagem de erro se houver divergência
+          - source_integrity_verified: True apenas se hashes foram fornecidos E conferem
         """
-        base = self.validate_model(model_path)
-        if not base["ok"]:
-            return base
+        path = Path(model_path)
+        if not path.exists() or not path.is_dir():
+            return {
+                "ok": False,
+                "error": "Caminho inválido para validação de integridade.",
+                "source_integrity_verified": False,
+            }
 
         if not expected_hashes:
-            return base  # Sem hashes esperados, valida apenas estrutura
+            return {
+                "ok": True,
+                "error": None,
+                "source_integrity_verified": False,
+                "reason": "Nenhum hash esperado fornecido. Autenticidade não verificada.",
+            }
 
-        path = Path(model_path)
         mismatches = []
+        missing = []
         for filename, expected_hash in expected_hashes.items():
             file_path = path / filename
             if not file_path.exists():
-                mismatches.append(f"{filename}: ausente")
+                missing.append(filename)
                 continue
             actual_hash = self._sha256_file(file_path)
             if actual_hash != expected_hash:
                 mismatches.append(
-                    f"{filename}: hash divergente (esperado {expected_hash[:16]}..., "
-                    f"obtido {actual_hash[:16]}...)"
+                    f"{filename}: hash divergente "
+                    f"(esperado {expected_hash[:16]}..., obtido {actual_hash[:16]}...)"
                 )
+
+        if missing:
+            return {
+                "ok": False,
+                "error": f"Arquivos ausentes: {', '.join(missing)}",
+                "source_integrity_verified": False,
+            }
 
         if mismatches:
             return {
                 "ok": False,
-                "error": "Falha na validação SHA-256: " + "; ".join(mismatches),
+                "error": "Falha na validação SHA-256 dos arquivos originais: "
+                         + "; ".join(mismatches),
+                "source_integrity_verified": False,
             }
 
-        return {"ok": True, "error": None, "config": base.get("config")}
+        return {
+            "ok": True,
+            "error": None,
+            "source_integrity_verified": True,
+        }
 
     @staticmethod
     def _sha256_file(file_path: Path) -> str:
@@ -529,6 +592,249 @@ class AIModelManager:
             return None
 
     # --------------------------------------------------------------
+    # Download seletivo do Hugging Face
+    # --------------------------------------------------------------
+    def download_model(
+        self,
+        model_id: str,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        target_dir_override: Optional[str] = None,
+        allow_patterns: Optional[List[str]] = None,
+        revision: Optional[str] = None,
+        expected_hashes: Optional[Dict[str, str]] = None,
+    ) -> Dict:
+        """
+        Baixa um modelo do Hugging Face para um diretório de trabalho.
+
+        O download é feito arquivo por arquivo (via hf_hub_download) para
+        permitir cancelamento entre arquivos. snapshot_download não expõe
+        mecanismo de cancelamento em huggingface_hub==0.26.2.
+
+        IMPORTANTE sobre cancelamento durante transferência de arquivo:
+        A API hf_hub_download() do huggingface_hub 0.26.2 NÃO expõe parâmetro
+        de cancelamento, callback de progresso ou mecanismo para interromper
+        a transferência de um arquivo individual em andamento. O cancel_event
+        é consultado ANTES e DEPOIS de cada arquivo, mas não pode interromper
+        a transferência de um arquivo já iniciado. Isso é uma limitação da
+        biblioteca, não uma omissão da implementação.
+
+        Se target_dir_override for informado, baixa para esse caminho.
+        Caso contrário, cria um diretório de trabalho no mesmo volume
+        do destino final (não usa %TEMP% global).
+
+        Retorna dict com ok, error, temp_path, source_integrity_verified, revision, commit_hash.
+        """
+        entry = self.CATALOG.get(model_id)
+        if entry is None:
+            return {"ok": False, "error": f"Modelo não encontrado no catálogo: {model_id}"}
+
+        # Determina diretório de download
+        if target_dir_override:
+            download_dir = Path(target_dir_override)
+            download_dir.mkdir(parents=True, exist_ok=True)
+            atomic = False
+        else:
+            # Usar o models_dir como referência para criar temp no mesmo volume
+            ref_dir = self.models_dir
+            download_dir = Path(
+                tempfile.mkdtemp(prefix=f"translatevn_dl_{model_id}_", dir=str(ref_dir))
+            )
+            self._temp_dirs[model_id] = download_dir
+            atomic = True
+
+        # Se já existe e é válido (não atômico), não baixa novamente
+        if not atomic and self.is_installed(model_id):
+            return {
+                "ok": True,
+                "error": None,
+                "model_path": str(self.model_path(model_id)),
+                "already_installed": True,
+                "source_integrity_verified": False,
+            }
+
+        try:
+            from huggingface_hub import HfApi, hf_hub_download
+        except Exception:
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {
+                "ok": False,
+                "error": "huggingface_hub não instalado. Instale a dependência para baixar modelos.",
+                "source_integrity_verified": False,
+            }
+
+        # Marca cancelamento
+        ev = cancel_event or threading.Event()
+        self._cancel_flags[model_id] = ev
+
+        if progress_callback:
+            self._download_progress[model_id] = {
+                "callback": progress_callback,
+                "downloaded": 0,
+                "total": 0,
+            }
+
+        def _hf_progress(xfr_bytes: int, total_bytes: int):
+            if model_id in self._download_progress:
+                prog = self._download_progress[model_id]
+                prog["downloaded"] = xfr_bytes
+                prog["total"] = total_bytes
+                cb = prog["callback"]
+                if cb:
+                    try:
+                        cb(xfr_bytes, total_bytes)
+                    except Exception:
+                        pass
+
+        patterns = allow_patterns if allow_patterns is not None else self.DEFAULT_ALLOW_PATTERNS
+
+        try:
+            api = HfApi()
+            # Lista todos os arquivos do repositório
+            all_files = api.list_repo_files(repo_id=entry.repo_id, revision=revision or "main")
+            # Filtra pelos padrões permitidos
+            files_to_download = [
+                f for f in all_files if self._matches_patterns(f, patterns)
+            ]
+
+            if not files_to_download:
+                if atomic:
+                    self._cleanup_temp(model_id)
+                return {
+                    "ok": False,
+                    "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {entry.repo_id}.",
+                    "source_integrity_verified": False,
+                }
+
+            total_files = len(files_to_download)
+            downloaded_files = 0
+
+            for idx, filename in enumerate(files_to_download):
+                # Verifica cancelamento ANTES de iniciar cada arquivo
+                if ev.is_set():
+                    self.logger.warning(f"Download cancelado antes do arquivo {filename}")
+                    if atomic:
+                        self._cleanup_temp(model_id)
+                    return {
+                        "ok": False,
+                        "error": "Download cancelado pelo usuário.",
+                        "cancelled": True,
+                        "source_integrity_verified": False,
+                    }
+
+                try:
+                    hf_hub_download(
+                        repo_id=entry.repo_id,
+                        filename=filename,
+                        local_dir=str(download_dir),
+                        local_dir_use_symlinks=False,
+                        revision=revision or "main",
+                    )
+                except Exception as exc:
+                    self.logger.error(f"Falha ao baixar arquivo {filename}: {exc}")
+                    if atomic:
+                        self._cleanup_temp(model_id)
+                    return {
+                        "ok": False,
+                        "error": f"Falha ao baixar arquivo '{filename}': {exc}",
+                        "source_integrity_verified": False,
+                    }
+
+                downloaded_files = idx + 1
+                # Atualiza progresso baseado em quantidade de arquivos
+                if total_files > 0:
+                    progress_ratio = downloaded_files / total_files
+                    _hf_progress(int(progress_ratio * 1000), 1000)
+
+                # Verifica cancelamento DEPOIS de cada arquivo
+                if ev.is_set():
+                    self.logger.warning(f"Download cancelado após o arquivo {filename}")
+                    if atomic:
+                        self._cleanup_temp(model_id)
+                    return {
+                        "ok": False,
+                        "error": "Download cancelado pelo usuário.",
+                        "cancelled": True,
+                        "source_integrity_verified": False,
+                    }
+
+        except InterruptedError:
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {
+                "ok": False,
+                "error": "Download cancelado pelo usuário.",
+                "cancelled": True,
+                "source_integrity_verified": False,
+            }
+        except Exception as exc:
+            self.logger.error(f"Falha ao baixar modelo {model_id}: {exc}")
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {"ok": False, "error": str(exc), "source_integrity_verified": False}
+        finally:
+            self._cancel_flags.pop(model_id, None)
+            self._download_progress.pop(model_id, None)
+
+        # Valida integridade dos arquivos originais (source integrity)
+        if expected_hashes is not None:
+            source_validation = self.validate_source_integrity(
+                str(download_dir),
+                expected_hashes=expected_hashes,
+            )
+            source_integrity_verified = source_validation.get(
+                "source_integrity_verified", False
+            )
+            if not source_validation["ok"]:
+                if atomic:
+                    self._cleanup_temp(model_id)
+                return {
+                    "ok": False,
+                    "error": source_validation["error"],
+                    "source_integrity_verified": source_integrity_verified,
+                }
+        else:
+            source_integrity_verified = False
+
+        # Resolve commit hash da revisão baixada (se disponível)
+        commit_hash = None
+        try:
+            api = HfApi()
+            model_info = api.model_info(repo_id=entry.repo_id, revision=revision or "main")
+            commit_hash = getattr(model_info, "sha", None) or getattr(model_info, "commit_hash", None)
+        except Exception:
+            # Não falha o download por não conseguir obter o hash
+            pass
+
+        return {
+            "ok": True,
+            "error": None,
+            "temp_path": str(download_dir),
+            "atomic": atomic,
+            "revision": revision,
+            "commit_hash": commit_hash,
+            "already_installed": False,
+            "source_integrity_verified": source_integrity_verified,
+        }
+
+    def cancel_download(self, model_id: str) -> bool:
+        """Solicita cancelamento do download de um modelo."""
+        ev = self._cancel_flags.get(model_id)
+        if ev:
+            ev.set()
+        return True
+
+    def _cleanup_temp(self, model_id: str) -> None:
+        """Remove diretório temporário de download."""
+        temp_dir = self._temp_dirs.pop(model_id, None)
+        if temp_dir:
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception as exc:
+                self.logger.warning(f"Falha ao limpar temporário {temp_dir}: {exc}")
+
+    # --------------------------------------------------------------
     # Conversão PyTorch → CTranslate2 INT8
     # --------------------------------------------------------------
     def convert_to_ct2(
@@ -536,21 +842,19 @@ class AIModelManager:
         model_id: str,
         source_dir: str,
         cancel_event: Optional[threading.Event] = None,
+        work_dir: Optional[str] = None,
     ) -> Dict:
         """
         Executa ct2-transformers-converter para converter um modelo
         PyTorch em CTranslate2 INT8 em um diretório temporário.
 
-        O resultado é gravado em um diretório temporário. O chamador
-        (install_model_complete) é responsável por promover o diretório
-        para o destino final apenas após todas as validações.
+        O resultado é gravado em um diretório temporário no mesmo volume
+        do work_dir (ou do models_dir se work_dir não for fornecido).
+        O chamador (install_model_complete) é responsável por promover
+        o diretório para o destino final apenas após todas as validações.
 
-        Args:
-            model_id: identificador do modelo no catálogo.
-            source_dir: diretório com os arquivos PyTorch (pytorch_model.bin etc.).
-            cancel_event: evento para cancelamento da conversão.
-
-        Retorna dict com ok, error, model_path (caminho do diretório temporário).
+        Retorna dict com ok, error, model_path (caminho do diretório temporário),
+        converted_model_validated.
         """
         entry = self.CATALOG.get(model_id)
         if entry is None:
@@ -569,10 +873,20 @@ class AIModelManager:
                     f"Conversor '{self.CT2_CONVERTER_CMD}' não encontrado no PATH. "
                     "Instale ctranslate2 e transformers para habilitar a conversão."
                 ),
+                "converted_model_validated": False,
             }
 
+        # Determina diretório de trabalho para conversão (mesmo volume)
+        if work_dir:
+            conv_parent = Path(work_dir)
+        else:
+            conv_parent = self.models_dir
+        conv_parent.mkdir(parents=True, exist_ok=True)
+
         # Diretório temporário para a conversão (não grava diretamente no destino final)
-        temp_conv_dir = Path(tempfile.mkdtemp(prefix=f"translatevn_conv_{model_id}_"))
+        temp_conv_dir = Path(
+            tempfile.mkdtemp(prefix=f"translatevn_conv_{model_id}_", dir=str(conv_parent))
+        )
         self._temp_conversion_dirs[model_id] = temp_conv_dir
 
         # Marca cancelamento para este modelo
@@ -638,6 +952,7 @@ class AIModelManager:
                         "ok": False,
                         "error": "Conversão cancelada pelo usuário.",
                         "cancelled": True,
+                        "converted_model_validated": False,
                     }
                 # Pequeno intervalo para não travar a CPU
                 import time as _time
@@ -661,9 +976,10 @@ class AIModelManager:
                         f"Conversão CTranslate2 falhou (código {proc.returncode}). "
                         f"{stderr_text[-500:] if stderr_text else ''}"
                     ),
+                    "converted_model_validated": False,
                 }
 
-            # Valida o modelo convertido no diretório temporário
+            # Valida o modelo convertido no diretório temporário (estrutural apenas)
             validation = self.validate_model(str(temp_conv_dir))
             if not validation["ok"]:
                 # Limpa diretório temporário de conversão inválida
@@ -674,6 +990,7 @@ class AIModelManager:
                 return {
                     "ok": False,
                     "error": f"Modelo convertido mas validação falhou: {validation['error']}",
+                    "converted_model_validated": False,
                 }
 
             # Marca como convertido no catálogo (o caminho real será definido no install_model_complete)
@@ -683,6 +1000,7 @@ class AIModelManager:
                 "error": None,
                 "model_path": str(temp_conv_dir),
                 "converted": True,
+                "converted_model_validated": True,
                 "validation": validation,
                 "temp_conversion_dir": str(temp_conv_dir),
             }
@@ -694,7 +1012,7 @@ class AIModelManager:
                 shutil.rmtree(temp_conv_dir, ignore_errors=True)
             except Exception:
                 pass
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "error": str(exc), "converted_model_validated": False}
         finally:
             self._conversion_processes.pop(model_id, None)
             self._cancel_flags.pop(model_id, None)
@@ -718,205 +1036,98 @@ class AIModelManager:
             return True
         return bool(ev)
 
-    # --------------------------------------------------------------
-    # Download seletivo do Hugging Face
-    # --------------------------------------------------------------
-    def download_model(
-        self,
-        model_id: str,
-        progress_callback: Optional[Callable[[int, int], None]] = None,
-        cancel_event: Optional[threading.Event] = None,
-        target_dir_override: Optional[str] = None,
-        allow_patterns: Optional[List[str]] = None,
-        revision: Optional[str] = None,
-    ) -> Dict:
-        """
-        Baixa um modelo do Hugging Face para um diretório temporário.
-        Retorna dict com ok, error, temp_path, revision.
-
-        Se target_dir_override for informado, baixa para esse caminho
-        em vez do padrão. Caso contrário, usa um diretório temporário
-        para instalação atômica posterior.
-
-        O download é feito arquivo por arquivo (via hf_hub_download) para
-        permitir cancelamento efetivo entre arquivos. snapshot_download não
-        expõe mecanismo de cancelamento em huggingface_hub==0.26.2.
-        """
-        entry = self.CATALOG.get(model_id)
-        if entry is None:
-            return {"ok": False, "error": f"Modelo não encontrado no catálogo: {model_id}"}
-
-        # Determina diretório de download (temporário para instalação atômica)
-        if target_dir_override:
-            download_dir = Path(target_dir_override)
-            download_dir.mkdir(parents=True, exist_ok=True)
-            atomic = False
-        else:
-            download_dir = Path(tempfile.mkdtemp(prefix=f"translatevn_dl_{model_id}_"))
-            self._temp_dirs[model_id] = download_dir
-            atomic = True
-
-        # Se já existe e é válido (não atômico), não baixa novamente
-        if not atomic and self.is_installed(model_id):
-            return {
-                "ok": True,
-                "error": None,
-                "model_path": str(self.model_path(model_id)),
-                "already_installed": True,
-            }
-
-        try:
-            from huggingface_hub import HfApi, hf_hub_download
-        except Exception:
-            self._cleanup_temp(model_id)
-            return {
-                "ok": False,
-                "error": "huggingface_hub não instalado. Instale a dependência para baixar modelos.",
-            }
-
-        # Marca cancelamento
-        ev = cancel_event or threading.Event()
-        self._cancel_flags[model_id] = ev
-
-        if progress_callback:
-            self._download_progress[model_id] = {
-                "callback": progress_callback,
-                "downloaded": 0,
-                "total": 0,
-            }
-
-        def _hf_progress(xfr_bytes: int, total_bytes: int):
-            if model_id in self._download_progress:
-                prog = self._download_progress[model_id]
-                prog["downloaded"] = xfr_bytes
-                prog["total"] = total_bytes
-                cb = prog["callback"]
-                if cb:
-                    try:
-                        cb(xfr_bytes, total_bytes)
-                    except Exception:
-                        pass
-
-        patterns = allow_patterns if allow_patterns is not None else self.DEFAULT_ALLOW_PATTERNS
-
-        try:
-            api = HfApi()
-            # Lista todos os arquivos do repositório
-            all_files = api.list_repo_files(repo_id=entry.repo_id, revision=revision or "main")
-            # Filtra pelos padrões permitidos
-            files_to_download = [
-                f for f in all_files if self._matches_patterns(f, patterns)
-            ]
-
-            if not files_to_download:
-                self._cleanup_temp(model_id)
-                return {
-                    "ok": False,
-                    "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {entry.repo_id}.",
-                }
-
-            total_files = len(files_to_download)
-            downloaded_files = 0
-
-            for idx, filename in enumerate(files_to_download):
-                # Verifica cancelamento ANTES de iniciar cada arquivo
-                if ev.is_set():
-                    self.logger.warning(f"Download cancelado antes do arquivo {filename}")
-                    if atomic:
-                        self._cleanup_temp(model_id)
-                    return {
-                        "ok": False,
-                        "error": "Download cancelado pelo usuário.",
-                        "cancelled": True,
-                    }
-
-                try:
-                    hf_hub_download(
-                        repo_id=entry.repo_id,
-                        filename=filename,
-                        local_dir=str(download_dir),
-                        local_dir_use_symlinks=False,
-                        revision=revision or "main",
-                    )
-                except Exception as exc:
-                    self.logger.error(f"Falha ao baixar arquivo {filename}: {exc}")
-                    if atomic:
-                        self._cleanup_temp(model_id)
-                    return {
-                        "ok": False,
-                        "error": f"Falha ao baixar arquivo '{filename}': {exc}",
-                    }
-
-                downloaded_files = idx + 1
-                # Atualiza progresso baseado em quantidade de arquivos
-                if total_files > 0:
-                    progress_ratio = downloaded_files / total_files
-                    # Usa um total arbitrário de 1000 para o callback de progresso
-                    _hf_progress(int(progress_ratio * 1000), 1000)
-
-                # Verifica cancelamento DEPOIS de cada arquivo
-                if ev.is_set():
-                    self.logger.warning(f"Download cancelado após o arquivo {filename}")
-                    if atomic:
-                        self._cleanup_temp(model_id)
-                    return {
-                        "ok": False,
-                        "error": "Download cancelado pelo usuário.",
-                        "cancelled": True,
-                    }
-
-        except InterruptedError:
-            if atomic:
-                self._cleanup_temp(model_id)
-            return {
-                "ok": False,
-                "error": "Download cancelado pelo usuário.",
-                "cancelled": True,
-            }
-        except Exception as exc:
-            self.logger.error(f"Falha ao baixar modelo {model_id}: {exc}")
-            if atomic:
-                self._cleanup_temp(model_id)
-            return {"ok": False, "error": str(exc)}
-        finally:
-            self._cancel_flags.pop(model_id, None)
-            self._download_progress.pop(model_id, None)
-
-        # Resolve commit hash da revisão baixada (se disponível)
-        commit_hash = None
-        try:
-            api = HfApi()
-            model_info = api.model_info(repo_id=entry.repo_id, revision=revision or "main")
-            commit_hash = getattr(model_info, "sha", None) or getattr(model_info, "commit_hash", None)
-        except Exception:
-            # Não falha o download por não conseguir obter o hash
-            pass
-
-        return {
-            "ok": True,
-            "error": None,
-            "temp_path": str(download_dir),
-            "atomic": atomic,
-            "revision": revision,
-            "commit_hash": commit_hash,
-            "already_installed": False,
-        }
-
-    def cancel_download(self, model_id: str) -> bool:
-        """Solicita cancelamento do download de um modelo."""
-        ev = self._cancel_flags.get(model_id)
-        if ev:
-            ev.set()
-        return True
-
-    def _cleanup_temp(self, model_id: str) -> None:
-        """Remove diretório temporário de download."""
-        temp_dir = self._temp_dirs.pop(model_id, None)
+    def _cleanup_conversion_temp(self, model_id: str) -> None:
+        """Remove diretório temporário de conversão se ainda não foi promovido."""
+        temp_dir = self._temp_conversion_dirs.pop(model_id, None)
         if temp_dir:
             try:
                 shutil.rmtree(temp_dir, ignore_errors=True)
             except Exception as exc:
-                self.logger.warning(f"Falha ao limpar temporário {temp_dir}: {exc}")
+                self.logger.warning(f"Falha ao limpar temporário de conversão {temp_dir}: {exc}")
+
+    # --------------------------------------------------------------
+    # Backup e rollback para instalação transacional
+    # --------------------------------------------------------------
+    def _backup_existing_installation(self, final_dir: Path, model_id: str) -> Optional[Path]:
+        """
+        Faz backup de uma instalação existente no destino final antes de sobrescrever.
+
+        Retorna o caminho do backup se houver algo para backup, ou None se não existir.
+        O backup é criado no mesmo volume do destino final.
+        """
+        if not final_dir.exists():
+            return None
+
+        # Verifica se a instalação existente é válida ou não
+        is_valid = self.validate_model(str(final_dir))["ok"]
+
+        backup_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f"translatevn_backup_{model_id}_",
+                dir=str(final_dir.parent),
+            )
+        )
+        self._backup_dirs[model_id] = backup_dir
+
+        try:
+            # Copia a instalação existente para o backup
+            for item in final_dir.iterdir():
+                dest = backup_dir / item.name
+                if item.is_dir():
+                    shutil.copytree(str(item), str(dest))
+                else:
+                    shutil.copy2(str(item), str(dest))
+            self.logger.info(
+                f"Backup da instalação {'válida' if is_valid else 'inválida/incompleta'}"
+                f" em {final_dir} criado em {backup_dir}"
+            )
+            return backup_dir
+        except Exception as exc:
+            self.logger.warning(f"Falha ao criar backup de {final_dir}: {exc}")
+            # Limpa backup parcial
+            try:
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            except Exception:
+                pass
+            self._backup_dirs.pop(model_id, None)
+            return None
+
+    def _rollback_from_backup(self, model_id: str, final_dir: Path) -> bool:
+        """
+        Restaura a instalação anterior a partir do backup.
+
+        Retorna True se o rollback foi bem-sucedido, False caso contrário.
+        """
+        backup_dir = self._backup_dirs.get(model_id)
+        if not backup_dir or not backup_dir.exists():
+            return False
+
+        try:
+            # Remove destino final atual (pode estar parcial/corrompido)
+            if final_dir.exists():
+                shutil.rmtree(final_dir, ignore_errors=True)
+
+            # Restaura do backup
+            shutil.copytree(str(backup_dir), str(final_dir))
+
+            # Limpa backup
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            self._backup_dirs.pop(model_id, None)
+
+            self.logger.info(f"Rollback concluído: {final_dir} restaurado do backup.")
+            return True
+        except Exception as exc:
+            self.logger.error(f"Falha no rollback de {final_dir}: {exc}")
+            return False
+
+    def _cleanup_backup(self, model_id: str) -> None:
+        """Remove diretório de backup após promoção bem-sucedida."""
+        backup_dir = self._backup_dirs.pop(model_id, None)
+        if backup_dir:
+            try:
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            except Exception as exc:
+                self.logger.warning(f"Falha ao limpar backup {backup_dir}: {exc}")
 
     # --------------------------------------------------------------
     # Fluxo completo de instalação (download → conversão → validação → registro)
@@ -935,16 +1146,28 @@ class AIModelManager:
         Executa o fluxo completo de instalação de um modelo de forma transacional:
 
           1. Busca hashes SHA-256 esperados da fonte confiável (Hugging Face API).
-          2. Download seletivo para diretório temporário (apenas arquivos necessários).
-          3. Conversão PyTorch → CTranslate2 INT8 em diretório temporário.
-          4. Validação de integridade (SHA-256 se hashes disponíveis).
-          5. Promoção atômica do diretório temporário para o destino final.
+          2. Download seletivo para diretório de trabalho (mesmo volume do destino).
+          3. Valida integridade dos arquivos originais (source_integrity_verified).
+          4. Conversão PyTorch → CTranslate2 INT8 em diretório temporário.
+          5. Validação estrutural do modelo convertido (converted_model_validated).
+          6. Backup da instalação anterior (se existir).
+          7. Promoção atômica para o destino final (mesmo volume).
+          8. Registro no catálogo apenas após promoção bem-sucedida.
 
         A instalação só é declarada concluída após todas as etapas
         serem aprovadas. Em caso de falha, instalações anteriores
-        válidas são preservadas e diretórios temporários são removidos.
+        válidas são restauradas via rollback e diretórios temporários
+        são removidos.
 
-        Retorna dict com ok, error, model_path, commit_hash, authenticity_verified.
+        Retorna dict com:
+          - ok: True se a instalação foi concluída com sucesso.
+          - error: mensagem de erro se falhar.
+          - model_path: caminho do modelo instalado.
+          - already_installed: True se já existia instalação válida.
+          - commit_hash: revisão imutável do repositório.
+          - source_integrity_verified: True se SHA-256 dos arquivos originais foi verificada.
+          - converted_model_validated: True se a validação estrutural do CT2 passou.
+          - authenticity_verified: alias para source_integrity_verified.
         """
         entry = self.CATALOG.get(model_id)
         if entry is None:
@@ -958,18 +1181,26 @@ class AIModelManager:
 
         # Se já existe e é válido, não reinstala (preserva instalação anterior)
         if final_dir.exists() and (final_dir / "model.bin").exists():
-            return {
-                "ok": True,
-                "error": None,
-                "model_path": str(final_dir),
-                "already_installed": True,
-                "commit_hash": entry.commit_hash,
-                "authenticity_verified": bool(entry.commit_hash),
-            }
+            existing_validation = self.validate_model(str(final_dir))
+            if existing_validation["ok"]:
+                return {
+                    "ok": True,
+                    "error": None,
+                    "model_path": str(final_dir),
+                    "already_installed": True,
+                    "commit_hash": entry.commit_hash,
+                    "source_integrity_verified": bool(entry.commit_hash),
+                    "converted_model_validated": True,
+                    "authenticity_verified": bool(entry.commit_hash),
+                }
+            # Instalação existente é inválida/incompleta — prosseguir com substituição
+            self.logger.info(
+                f"Instalação existente em {final_dir} é inválida. Será substituída."
+            )
 
-        # Diretório temporário para promoção atômica (destino final + sufixo)
+        # Diretório de staging para promoção atômica (mesmo volume do destino)
         staging_dir = Path(
-            tempfile.mkdtemp(prefix=f"translatevn_stage_{model_id}_")
+            tempfile.mkdtemp(prefix=f"translatevn_stage_{model_id}_", dir=str(final_dir.parent))
         )
         self._temp_conversion_dirs[model_id] = staging_dir
 
@@ -979,10 +1210,10 @@ class AIModelManager:
                 entry.repo_id,
                 revision=revision,
             )
-        authenticity_verified = expected_hashes is not None
+        source_integrity_verified = expected_hashes is not None
 
         try:
-            # 1. Download para diretório temporário (instalação atômica)
+            # 1. Download para diretório de trabalho (mesmo volume do destino)
             dl_result = self.download_model(
                 model_id,
                 progress_callback=progress_callback,
@@ -990,58 +1221,79 @@ class AIModelManager:
                 target_dir_override=None,  # sempre temporário para atomicidade
                 allow_patterns=allow_patterns,
                 revision=revision,
+                expected_hashes=expected_hashes,
             )
             if not dl_result["ok"]:
                 return dl_result
 
             temp_dl_dir = dl_result["temp_path"]
             commit_hash = dl_result.get("commit_hash")
+            source_integrity_verified = dl_result.get(
+                "source_integrity_verified", source_integrity_verified
+            )
 
             # 2. Conversão PyTorch → CTranslate2 INT8 (em diretório temporário)
             conv_result = self.convert_to_ct2(
                 model_id,
                 source_dir=str(temp_dl_dir),
                 cancel_event=cancel_event,
+                work_dir=str(final_dir.parent),  # mesmo volume do destino
             )
             if not conv_result["ok"]:
                 return conv_result
 
             temp_conv_dir = Path(conv_result["temp_conversion_dir"])
+            converted_model_validated = conv_result.get("converted_model_validated", False)
 
             # 3. Validação de integridade no diretório temporário de conversão
-            validation = self.validate_model_with_sha256(
-                str(temp_conv_dir),
-                expected_hashes=expected_hashes,
-            )
+            validation = self.validate_model(str(temp_conv_dir))
             if not validation["ok"]:
                 return {
                     "ok": False,
-                    "error": f"Validação de integridade falhou: {validation['error']}",
-                    "authenticity_verified": authenticity_verified,
+                    "error": f"Modelo convertido não passou na validação estrutural: {validation['error']}",
+                    "source_integrity_verified": source_integrity_verified,
+                    "converted_model_validated": False,
                 }
 
-            # 4. Promoção atômica: move diretório temporário validado para o destino final
-            # Se o destino final já existe (condição de corrida), remove-o primeiro
-            if final_dir.exists():
-                try:
-                    shutil.rmtree(final_dir, ignore_errors=True)
-                except Exception as exc:
-                    return {
-                        "ok": False,
-                        "error": f"Não foi possível limpar destino final {final_dir}: {exc}",
-                        "authenticity_verified": authenticity_verified,
-                    }
+            # 4. Backup da instalação anterior (se existir e for inválida)
+            backup_dir = self._backup_existing_installation(final_dir, model_id)
 
             try:
-                shutil.move(str(temp_conv_dir), str(final_dir))
+                # 5. Promoção atômica: move diretório temporário validado para o destino final
+                if final_dir.exists():
+                    # Remove destino final inválido antes da promoção
+                    try:
+                        shutil.rmtree(final_dir, ignore_errors=True)
+                    except Exception as exc:
+                        # Tenta rollback se houver backup
+                        if backup_dir:
+                            self._rollback_from_backup(model_id, final_dir)
+                        return {
+                            "ok": False,
+                            "error": f"Não foi possível limpar destino final {final_dir}: {exc}",
+                            "source_integrity_verified": source_integrity_verified,
+                            "converted_model_validated": converted_model_validated,
+                            "authenticity_verified": source_integrity_verified,
+                        }
+
+                self._atomic_replace(temp_conv_dir, final_dir)
+
             except Exception as exc:
+                # Falha durante promoção: tenta rollback do backup
+                if backup_dir:
+                    self._rollback_from_backup(model_id, final_dir)
                 return {
                     "ok": False,
                     "error": f"Falha ao promover modelo para destino final: {exc}",
-                    "authenticity_verified": authenticity_verified,
+                    "source_integrity_verified": source_integrity_verified,
+                    "converted_model_validated": converted_model_validated,
+                    "authenticity_verified": source_integrity_verified,
                 }
 
-            # 5. Registro: atualiza metadados no catálogo apenas após promoção bem-sucedida
+            # 6. Limpa backup (não é mais necessário após promoção bem-sucedida)
+            self._cleanup_backup(model_id)
+
+            # 7. Registro: atualiza metadados no catálogo apenas após promoção bem-sucedida
             entry.ct2_converted = True
             entry.installed = True
             entry.local_path = final_dir
@@ -1054,7 +1306,9 @@ class AIModelManager:
                 "already_installed": False,
                 "commit_hash": entry.commit_hash,
                 "validation": validation,
-                "authenticity_verified": authenticity_verified,
+                "source_integrity_verified": source_integrity_verified,
+                "converted_model_validated": converted_model_validated,
+                "authenticity_verified": source_integrity_verified,
             }
 
         finally:
@@ -1062,15 +1316,12 @@ class AIModelManager:
             self._cleanup_temp(model_id)
             # Limpa diretório temporário de conversão se ainda existir (não foi promovido)
             self._cleanup_conversion_temp(model_id)
-
-    def _cleanup_conversion_temp(self, model_id: str) -> None:
-        """Remove diretório temporário de conversão se ainda não foi promovido."""
-        temp_dir = self._temp_conversion_dirs.pop(model_id, None)
-        if temp_dir:
-            try:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-            except Exception as exc:
-                self.logger.warning(f"Falha ao limpar temporário de conversão {temp_dir}: {exc}")
+            # Limpa staging dir se ainda existir
+            if staging_dir.exists():
+                try:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                except Exception:
+                    pass
 
     def remove_model(self, model_id: str) -> Dict:
         """Remove um modelo instalado do disco."""
