@@ -618,66 +618,137 @@
       <div class="settings-card" style="margin-bottom:16px;">
         <p class="field-label" style="margin-bottom:8px;">Motor ativo</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="btnEngineGoogle" onclick="selectEngine('google')" style="flex:1;">Google Tradutor</button>
           <button class="btn" id="btnEngineLocal" onclick="selectEngine('local')" style="flex:1;">IA Local (Offline)</button>
-          <button class="btn" id="btnEngineApi" onclick="selectEngine('api')" style="flex:1;">IA por API (Online)</button>
+          <button class="btn" id="btnEngineGroq" onclick="selectEngine('groq')" style="flex:1;">Groq API (Online)</button>
         </div>
         <div style="margin-top:8px;">
           <button class="btn ghost" onclick="nav('ai-local')">Configurar IA Local →</button>
+          <button class="btn ghost" onclick="nav('groq-config')">Configurar Groq API →</button>
         </div>
         <p id="engineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
       </div>
 
-      <!-- Lista de provedores do Google (mantido) -->
-      <div id="providersList"></div>
+      <!-- Estado do motor ativo -->
+      <div class="settings-card" style="margin-top:16px;">
+        <p class="field-label">Status do motor</p>
+        <div id="engineDetailStatus" style="font-size:12px;color:var(--text-muted);"></div>
+      </div>
 
-      <div class="settings-card" style="margin-top:6px;">
+      <!-- Botão para explorar modelos (IA Local) -->
+      <div class="settings-card" style="margin-top:16px;">
         <div class="switch-row">
           <div>
-            <p class="row-title" data-i18n="fallback_title">Troca automática em caso de bloqueio</p>
-            <p class="row-desc" data-i18n="fallback_desc">Se o provedor ativo travar por limite de uso (ex: Google após muitas requisições), troca sozinho pro Google/MyMemory, o que estiver disponível.</p>
+            <p class="row-title">Explorar modelos</p>
+            <p class="row-desc">Busque e baixe modelos de tradução no Hugging Face Hub para uso com a IA Local.</p>
           </div>
-          <div class="switch active" id="fallbackSwitch" onclick="toggleProviderFallback()"><div class="knob"></div></div>
+          <button class="btn" onclick="nav('model-browser')">Explorar modelos →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+<!-- ============================================= -->
+<!-- BROWSER DE MODELOS HUGGING FACE               -->
+<!-- ============================================= -->
+<section class="screen" id="screen-model-browser">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('providers')">&larr;</button>
+        <h2>Explorar Modelos (Hugging Face)</h2>
+      </div>
+      <p class="field-hint">Busque modelos de tradução no Hugging Face Hub. Somente modelos compatíveis com CTranslate2 serão mostrados como instaláveis.</p>
+
+      <!-- Pesquisa -->
+      <div class="settings-card" style="margin-bottom:16px;">
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Buscar modelo</p>
+          <div class="field-row">
+            <input type="text" id="hfSearchInput" class="field-input" placeholder="Ex: m2m100, nllb, t5..." style="flex:1;">
+            <button type="button" class="btn" onclick="searchHFModels()">Buscar</button>
+          </div>
+        </div>
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Filtros rápidos</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-small" onclick="filterHFModels('translation')">Tradução</button>
+            <button class="btn btn-small" onclick="filterHFModels('all')">Todos</button>
+          </div>
         </div>
       </div>
 
-      <div class="cta-row">
-        <button class="btn primary" onclick="saveProviders()" data-i18n="save_config_btn">Salvar configurações</button>
-      </div>
-      <div class="confirm-banner" id="providersBanner" data-i18n="config_saved_banner">Configurações salvas.</div>
-
-      <!-- ============================================= -->
-      <!-- IA LOCAL (Offline)                            -->
-      <!-- ============================================= -->
-      <div class="settings-card" id="engineLocalSection" style="margin-top:16px;display:none;">
-        <div class="subpage-head" style="margin-bottom:12px;">
-          <h3 style="font-size:18px;">IA Local (Offline)</h3>
+      <!-- Resultados -->
+      <div class="settings-card" style="margin-bottom:16px;">
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Resultados</p>
+          <div id="hfResultsList" style="font-size:12px;color:var(--text-muted);"></div>
         </div>
-        <p class="field-hint" style="margin-bottom:12px;">Modelo M2M100 418M via CTranslate2 (INT8). Funciona 100% offline após a instalação.</p>
+        <div id="hfSearchStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></div>
+      </div>
 
+      <!-- Detalhes do modelo selecionado -->
+      <div class="settings-card" style="margin-bottom:16px;" id="hfModelDetailsCard" style="display:none;">
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Detalhes do modelo</p>
+          <div id="hfModelDetails" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Compatibilidade</p>
+          <div id="hfModelCompat" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Pasta de destino</p>
+          <div class="field-row">
+            <input type="text" id="hfModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" readonly style="flex:1;">
+            <button type="button" class="btn" onclick="pickHFModelFolder()">Escolher pasta</button>
+          </div>
+        </div>
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn primary" onclick="installSelectedHFModel()" id="btnInstallHFModel" disabled>Instalar modelo</button>
+          <button class="btn" onclick="viewHFModelPage()" id="btnViewHFPage" disabled>Abrir no Hugging Face</button>
+        </div>
+        <div id="hfModelBanner" class="confirm-banner" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </section>
+
+<!-- ============================================= -->
+<!-- CONFIGURAÇÃO GROQ API                         -->
+<!-- ============================================= -->
+<section class="screen" id="screen-groq-config">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('providers')">&larr;</button>
+        <h2>Groq API (Online)</h2>
+      </div>
+      <p class="field-hint">Configure a API Key da Groq para tradução online. A chave é armazenada com segurança (DPAPI/keyring), nunca em texto puro.</p>
+
+      <div class="settings-card" style="margin-bottom:16px;">
         <div style="margin-bottom:12px;">
           <p class="field-label">Modelo</p>
-          <select id="localModelSelect" class="field-input" style="max-width:300px;">
-            <option value="m2m100_418m_int8">M2M100 418M (INT8) — 100 idiomas</option>
+          <select id="groqModelSelect" class="field-input" style="max-width:300px;">
+            <option value="">Carregando modelos...</option>
           </select>
         </div>
 
         <div style="margin-bottom:12px;">
-          <p class="field-label">Dispositivo</p>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-            <input type="checkbox" id="localDeviceGpu" style="width:16px;height:16px;cursor:pointer;"> Usar GPU (CUDA) — opcional, padrão CPU
-          </label>
+          <p class="field-label">URL base (opcional)</p>
+          <input type="text" id="groqBaseUrlInput" class="field-input" value="https://api.groq.com/openai/v1" placeholder="https://api.groq.com/openai/v1">
         </div>
 
         <div style="margin-bottom:12px;">
-          <p class="field-label">Tamanho do lote</p>
-          <input type="number" id="localBatchSize" class="field-input" value="8" min="1" max="32" style="width:80px;">
-          <span style="font-size:11px;color:var(--text-faint);">Linhas processadas por lote (menor = menos RAM)</span>
+          <p class="field-label">Chave de API</p>
+          <input type="password" id="groqApiKeyInput" class="field-input" placeholder="••••••••••••••••">
+          <span style="font-size:11px;color:var(--text-faint);">Armazenada com segurança no cofre do Windows.</span>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Instruções de tradução</p>
+          <textarea id="groqInstructionsInput" class="field-input" rows="4" placeholder="Regras de preservação Ren'Py, glossário, personagens..."></textarea>
         </div>
 
         <div style="margin-bottom:12px;">
           <p class="field-label">Idioma de origem</p>
-          <select id="localSourceLang" class="field-input" style="max-width:200px;">
+          <select id="groqSourceLang" class="field-input" style="max-width:200px;">
             <option value="auto">Detectar automaticamente</option>
             <option value="en">Inglês</option>
             <option value="ja">Japonês</option>
@@ -691,7 +762,7 @@
 
         <div style="margin-bottom:12px;">
           <p class="field-label">Idioma de destino</p>
-          <select id="localTargetLang" class="field-input" style="max-width:200px;">
+          <select id="groqTargetLang" class="field-input" style="max-width:200px;">
             <option value="pt">Português</option>
             <option value="en">Inglês</option>
             <option value="es">Espanhol</option>
@@ -704,93 +775,20 @@
           </select>
         </div>
 
-        <div id="localModelsList" style="margin-bottom:12px;">
-          <p class="field-label">Modelos instalados</p>
-          <div id="localModelsItems" style="font-size:12px;color:var(--text-muted);"></div>
-        </div>
-
         <div class="cta-row" style="gap:8px;">
-          <button class="btn" onclick="installLocalModel()" id="btnInstallLocal">Instalar modelo</button>
-          <button class="btn" onclick="removeLocalModel()" id="btnRemoveLocal" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Remover modelo</button>
-          <button class="btn" onclick="testLocalEngine()" id="btnTestLocal">Testar motor</button>
+          <button class="btn" onclick="saveGroqApiKey()" id="btnSaveGroqKey">Salvar chave de API</button>
+          <button class="btn" onclick="testGroqConnection()" id="btnTestGroq">Testar conexão</button>
+          <button class="btn" onclick="listGroqModels()" id="btnListGroqModels">Atualizar lista de modelos</button>
+          <button class="btn" onclick="clearGroqApiKey()" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Limpar chave</button>
         </div>
-        <div id="localActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
-        <p id="localEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
-      </div>
-
-      <!-- ============================================= -->
-      <!-- IA POR API (Online)                            -->
-      <!-- ============================================= -->
-      <div class="settings-card" id="engineApiSection" style="margin-top:16px;display:none;">
-        <div class="subpage-head" style="margin-bottom:12px;">
-          <h3 style="font-size:18px;">IA por API (Online)</h3>
-        </div>
-        <p class="field-hint" style="margin-bottom:12px;">Configure o provedor, modelo e instruções. A chave de API é armazenada com segurança (DPAPI/keyring), nunca em texto puro.</p>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Provedor</p>
-          <select id="apiProviderSelect" class="field-input" style="max-width:250px;">
-            <option value="openai">OpenAI</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="openrouter">OpenRouter</option>
-            <option value="gemini">Google Gemini</option>
-            <option value="custom">OpenAI-compatible (URL custom)</option>
-          </select>
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Modelo</p>
-          <input type="text" id="apiModelInput" class="field-input" value="gpt-3.5-turbo" placeholder="ex: gpt-4o-mini, deepseek-chat, gemini-1.5-flash">
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">URL base (opcional)</p>
-          <input type="text" id="apiBaseUrlInput" class="field-input" placeholder="https://api.openai.com/v1">
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Chave de API</p>
-          <input type="password" id="apiKeyInput" class="field-input" placeholder="••••••••••••••••">
-          <span style="font-size:11px;color:var(--text-faint);">Armazenada com segurança no cofre do Windows.</span>
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Instruções de tradução</p>
-          <textarea id="apiInstructionsInput" class="field-input" rows="4" placeholder="Regras de preservação Ren'Py, glossário, personagens..."></textarea>
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Idioma de origem</p>
-          <select id="apiSourceLang" class="field-input" style="max-width:200px;">
-            <option value="auto">Detectar automaticamente</option>
-            <option value="en">Inglês</option>
-            <option value="ja">Japonês</option>
-            <option value="zh">Chinês</option>
-            <option value="pt">Português</option>
-          </select>
-        </div>
-
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Idioma de destino</p>
-          <select id="apiTargetLang" class="field-input" style="max-width:200px;">
-            <option value="pt">Português</option>
-            <option value="en">Inglês</option>
-            <option value="es">Espanhol</option>
-            <option value="fr">Francês</option>
-            <option value="de">Alemão</option>
-          </select>
-        </div>
-
-        <div class="cta-row" style="gap:8px;">
-          <button class="btn" onclick="saveApiKey()" id="btnSaveApiKey">Salvar chave de API</button>
-          <button class="btn" onclick="testApiConnection()" id="btnTestApi">Testar conexão</button>
-          <button class="btn" onclick="clearApiKey()" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Limpar chave</button>
-        </div>
-        <div id="apiActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
-        <p id="apiEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+        <div id="groqActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+        <p id="groqEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+        <div id="groqModelsList" style="margin-top:12px;font-size:12px;color:var(--text-muted);"></div>
       </div>
     </div>
   </section>
+
+
 
   <!-- ============================================= -->
   <!-- INTELIGÊNCIA ARTIFICIAL LOCAL (Offline)       -->
@@ -1533,6 +1531,13 @@
     }
     if(id==='ai-local'){
       loadAILocalConfig();
+    }
+    if(id==='model-browser'){
+      // Carregar configuração da IA Local para saber se está habilitada
+      loadAILocalConfig();
+    }
+    if(id==='groq-config'){
+      loadGroqConfig();
     }
     window.scrollTo({top:0,behavior:'smooth'});
   }
@@ -2800,6 +2805,18 @@
       }
     }
 
+    // Também atualizar o status do engine detalhado na tela de provedores
+    const engStatus = document.getElementById('engineDetailStatus');
+    if(engStatus){
+      if(result.enabled && result.installed){
+        engStatus.textContent = 'IA Local: pronta para uso.';
+      } else if(result.enabled){
+        engStatus.textContent = 'IA Local: habilitada, sem modelo instalado.';
+      } else {
+        engStatus.textContent = 'IA Local: desabilitada.';
+      }
+    }
+
     const mc = result.model_config || {};
     document.getElementById('aiLocalDeviceGpu').checked = (mc.device || 'cpu') === 'cuda';
     document.getElementById('aiLocalBatchSize').value = mc.batch_size || 8;
@@ -2820,6 +2837,13 @@
         enabledSwitch.classList.toggle('active', !isActive);
       }
     });
+  }
+
+  async function pickHFModelFolder(){
+    const result = await callApi('pick_folder_for_model');
+    if(result && result.data){
+      document.getElementById('hfModelPathInput').value = result.data;
+    }
   }
 
   async function pickModelFolder(){
@@ -2943,6 +2967,300 @@
       if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
     }
   }
+
+  // ===========================================================
+  // GROQ API - Funções de UI
+  // ===========================================================
+
+  async function loadGroqConfig(){
+    const result = await callApi('get_local_ai_config');
+    if(!result) return;
+
+    // O engine Groq é consultado separadamente
+    const status = document.getElementById('groqEngineStatus');
+    if(status){
+      // Verificar se há chave armazenada
+      const keyResult = await callApi('test_groq_connection');
+      if(keyResult && keyResult.ok){
+        status.textContent = 'Groq API: configurada e funcionando.';
+        status.style.color = 'var(--success)';
+      } else {
+        status.textContent = 'Groq API: não configurada.';
+        status.style.color = 'var(--text-faint)';
+      }
+    }
+
+    const modelSelect = document.getElementById('groqModelSelect');
+    if(modelSelect){
+      modelSelect.innerHTML = '<option value="">Carregando modelos...</option>';
+      const modelsResult = await callApi('get_groq_models');
+      if(modelsResult && modelsResult.ok && modelsResult.models){
+        modelSelect.innerHTML = '<option value="">Selecionar modelo</option>' +
+          modelsResult.models.map(m => `<option value="${m}">${m}</option>`).join('');
+      } else {
+        modelSelect.innerHTML = '<option value="">Erro ao carregar modelos</option>';
+      }
+    }
+  }
+
+  async function saveGroqApiKey(){
+    const apiKey = document.getElementById('groqApiKeyInput').value;
+    const banner = document.getElementById('groqActionBanner');
+    const btn = document.getElementById('btnSaveGroqKey');
+    const status = document.getElementById('groqEngineStatus');
+
+    if(!apiKey){
+      if(banner){ banner.textContent = 'Informe a chave de API da Groq.'; banner.classList.add('show'); }
+      return;
+    }
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Salvando...'; }
+    if(banner) banner.classList.remove('show');
+
+    try{
+      const result = await callApi('save_groq_api_key', apiKey);
+      if(result && result.saved){
+        document.getElementById('groqApiKeyInput').value = '';
+        if(status) status.textContent = 'Groq API: chave salva com segurança.';
+        if(banner){
+          banner.textContent = 'Chave da Groq salva com segurança (' + result.backend + ').';
+          banner.classList.add('show');
+          banner.style.background = 'var(--success-soft)';
+          banner.style.color = 'var(--success)';
+        }
+        loadGroqConfig();
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Salvar chave de API'; }
+    }
+  }
+
+  async function clearGroqApiKey(){
+    const banner = document.getElementById('groqActionBanner');
+    const status = document.getElementById('groqEngineStatus');
+    if(banner) banner.classList.remove('show');
+
+    try{
+      const result = await callApi('clear_groq_api_key');
+      if(result && result.cleared){
+        if(status) status.textContent = 'Groq API: chave removida.';
+        if(banner){ banner.textContent = 'Chave da Groq removida.'; banner.classList.add('show'); }
+        loadGroqConfig();
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    }
+  }
+
+  async function testGroqConnection(){
+    const banner = document.getElementById('groqActionBanner');
+    const status = document.getElementById('groqEngineStatus');
+    const btn = document.getElementById('btnTestGroq');
+    if(banner) banner.classList.remove('show');
+    if(btn){ btn.disabled = true; btn.textContent = 'Testando...'; }
+    if(status) status.textContent = 'Testando...';
+
+    try{
+      const result = await callApi('test_groq_connection');
+      if(result && result.ok){
+        if(status) status.textContent = 'Groq API: conexão OK.';
+        if(banner){ banner.textContent = 'Conexão com a Groq funcionando.'; banner.classList.add('show'); banner.style.background = 'var(--success-soft)'; banner.style.color = 'var(--success)'; }
+      } else {
+        if(status) status.textContent = 'Groq API: erro de conexão.';
+        if(banner){ banner.textContent = 'Falha: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(status) status.textContent = 'Groq API: erro.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Testar conexão'; }
+    }
+  }
+
+  async function listGroqModels(){
+    const banner = document.getElementById('groqActionBanner');
+    const list = document.getElementById('groqModelsList');
+    const btn = document.getElementById('btnListGroqModels');
+    if(banner) banner.classList.remove('show');
+    if(btn){ btn.disabled = true; btn.textContent = 'Atualizando...'; }
+    if(list) list.innerHTML = 'Carregando modelos...';
+
+    try{
+      const result = await callApi('get_groq_models');
+      if(result && result.ok && result.models){
+        const models = result.models;
+        if(list){
+          list.innerHTML = '<strong>Modelos disponíveis (' + models.length + '):</strong><br>' +
+            models.map(m => '<span style="margin-right:12px;">' + m + '</span>').join('');
+        }
+        if(banner){ banner.textContent = models.length + ' modelo(s) disponível(is) na Groq.'; banner.classList.add('show'); }
+      } else {
+        if(list) list.innerHTML = 'Erro ao carregar modelos.';
+        if(banner){ banner.textContent = 'Erro: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(list) list.innerHTML = 'Erro ao carregar modelos.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Atualizar lista de modelos'; }
+    }
+  }
+
+  // ===========================================================
+  // HUGGING FACE MODEL BROWSER - Funções de UI
+  // ===========================================================
+
+  let selectedHFModel = null;
+
+  async function searchHFModels(){
+    const searchInput = document.getElementById('hfSearchInput');
+    const searchTerm = searchInput ? searchInput.value.trim() : '';
+    const resultsWrap = document.getElementById('hfResultsList');
+    const status = document.getElementById('hfSearchStatus');
+
+    if(resultsWrap) resultsWrap.innerHTML = 'Buscando modelos...';
+    if(status) status.textContent = '';
+
+    try{
+      const result = await callApi('search_hf_models', searchTerm || undefined, undefined, 'translation', 50);
+      if(result && result.ok){
+        const models = result.data || [];
+        if(resultsWrap){
+          if(models.length === 0){
+            resultsWrap.innerHTML = '<p style="color:var(--text-faint);">Nenhum modelo encontrado.</p>';
+          } else {
+            resultsWrap.innerHTML = models.map(m => `
+              <div style="border-bottom:1px solid var(--border-soft);padding:8px 0;">
+                <div style="font-size:13px;color:var(--text-primary);font-weight:600;">${m.model_id}</div>
+                <div style="font-size:11px;color:var(--text-muted);">Autor: ${m.author || 'desconhecido'} | Task: ${m.task || '—'} | Downloads: ${m.downloads || 0}</div>
+                <div style="font-size:11px;color:var(--text-muted);">Tags: ${(m.tags || []).slice(0,5).join(', ')}</div>
+                <div style="margin-top:6px;">
+                  <button class="btn btn-small" onclick="selectHFModel('${m.model_id.replace(/'/g, "\'")}')" style="margin-right:8px;">Selecionar</button>
+                  <button class="btn btn-small" onclick="window.open('https://huggingface.co/${m.model_id}','_blank')" style="background:var(--bg-input);color:var(--text-primary);">Ver no HF</button>
+                </div>
+              </div>
+            `).join('');
+          }
+        }
+        if(status) status.textContent = models.length + ' modelo(s) encontrado(s).';
+      } else {
+        if(resultsWrap) resultsWrap.innerHTML = '<p style="color:var(--danger);">Erro ao buscar modelos.</p>';
+        if(status) status.textContent = 'Erro: ' + (result && result.error ? result.error : 'desconhecido');
+      }
+    } catch(e){
+      if(resultsWrap) resultsWrap.innerHTML = '<p style="color:var(--danger);">Erro ao buscar modelos.</p>';
+      if(status) status.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+    }
+  }
+
+  async function filterHFModels(filter){
+    const searchInput = document.getElementById('hfSearchInput');
+    if(filter === 'all'){
+      searchInput.value = '';
+    }
+    await searchHFModels();
+  }
+
+  function selectHFModel(modelId){
+    selectedHFModel = modelId;
+    const detailsWrap = document.getElementById('hfModelDetails');
+    const compatWrap = document.getElementById('hfModelCompat');
+    const card = document.getElementById('hfModelDetailsCard');
+    const installBtn = document.getElementById('btnInstallHFModel');
+    const viewBtn = document.getElementById('btnViewHFPage');
+    const banner = document.getElementById('hfModelBanner');
+
+    if(banner) banner.classList.remove('show');
+
+    if(detailsWrap){
+      detailsWrap.innerHTML = '<strong>Modelo:</strong> ' + modelId + '<br>' +
+        '<strong>Repositório:</strong> https://huggingface.co/' + modelId;
+    }
+    if(compatWrap){
+      compatWrap.innerHTML = '<span style="color:var(--text-muted);">Verificando compatibilidade...</span>';
+    }
+    if(card) card.style.display = '';
+    if(installBtn){ installBtn.disabled = true; installBtn.textContent = 'Verificando...'; }
+    if(viewBtn){ viewBtn.disabled = false; }
+
+    // Chamar classificação de compatibilidade via classify_compatibility
+    // Por enquanto, marcamos como não testado até o usuário tentar instalar
+    if(compatWrap){
+      compatWrap.innerHTML = '<span style="color:var(--text-faint);">Compatibilidade: não verificada (será avaliada na instalação)</span>';
+    }
+    if(installBtn){ installBtn.disabled = false; installBtn.textContent = 'Instalar modelo'; }
+  }
+
+  async function installSelectedHFModel(){
+    if(!selectedHFModel){
+      const banner = document.getElementById('hfModelBanner');
+      if(banner){ banner.textContent = 'Selecione um modelo primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+
+    const modelPath = document.getElementById('hfModelPathInput').value;
+    if(!modelPath){
+      const banner = document.getElementById('hfModelBanner');
+      if(banner){ banner.textContent = 'Escolha uma pasta de destino primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+
+    const btn = document.getElementById('btnInstallHFModel');
+    const progress = document.getElementById('hfDownloadProgress');
+    const status = document.getElementById('hfDownloadStatus');
+    const banner = document.getElementById('hfModelBanner');
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Baixando...'; }
+    if(progress) progress.style.width = '0%';
+    if(status) status.textContent = 'Iniciando download...';
+    if(banner) banner.classList.remove('show');
+
+    try{
+      // Chamar install_local_model_to_path com o model_id selecionado
+      // Nota: o model_id do HF pode não estar no catálogo estático.
+      // Para modelos do browser, usamos o model_id como identificador.
+      const result = await callApi('install_local_model_to_path', selectedHFModel, modelPath);
+      if(result && result.installed){
+        if(status) status.textContent = 'Download concluído.';
+        if(progress) progress.style.width = '100%';
+        if(banner){
+          banner.textContent = 'Modelo instalado com sucesso!';
+          banner.classList.add('show');
+          banner.style.background = 'var(--success-soft)';
+          banner.style.color = 'var(--success)';
+        }
+      }
+    } catch(e){
+      if(status) status.textContent = 'Erro no download.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Instalar modelo'; }
+    }
+  }
+
+  function viewHFModelPage(){
+    if(!selectedHFModel) return;
+    window.open('https://huggingface.co/' + selectedHFModel, '_blank');
+  }
+
+  // Atualizar selectEngine para suportar groq
+  const originalSelectEngine = window.selectEngine;
+  window.selectEngine = function(engineId){
+    if(originalSelectEngine) originalSelectEngine(engineId);
+    // Atualizar status visual
+    const status = document.getElementById('engineDetailStatus');
+    if(status){
+      if(engineId === 'local'){
+        status.textContent = 'IA Local: tradução offline via CTranslate2.';
+      } else if(engineId === 'groq'){
+        status.textContent = 'Groq API: tradução online via Groq.';
+      } else {
+        status.textContent = '';
+      }
+    }
+  };
 
   // ===========================================================
   // Boot: espera o pywebview injetar window.pywebview.api antes
