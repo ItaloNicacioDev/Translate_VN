@@ -5,12 +5,17 @@ Gerencia traduções utilizando o Google Tradutor, com paralelização
 controlada e retentativa automática, pra viabilizar volumes grandes
 (dezenas de milhares de linhas, comuns em Visual Novels) num tempo
 razoável sem tomar bloqueio do serviço gratuito.
+
+O Translator agora implementa a interface comum TranslationEngine,
+permitindo alternar entre Google Tradutor, IA Local e IA por API
+sem que a GUI precise conhecer detalhes internos de cada implementação.
 """
 
 import re
 import time
 import threading
 import concurrent.futures
+from typing import List, Tuple, Optional, Dict, Any
 
 from deep_translator import (
     GoogleTranslator,
@@ -22,9 +27,11 @@ from deep_translator import (
 )
 
 from core.logger import Logger
+from core.translation_interface import TranslationEngine
+from core.renpy_protect import protect as _renpy_protect, restore as _renpy_restore
 
 
-class Translator:
+class Translator(TranslationEngine):
 
     # Trechos que precisam ser preservados literalmente durante a
     # tradução, porque o serviço de tradução (Google Tradutor) pode
@@ -155,6 +162,23 @@ class Translator:
     # travar o fallback esperando uma credencial que o usuário
     # nunca colocou.
     DEFAULT_FALLBACK_ORDER = ["google", "mymemory"]
+
+    # ===================================================
+    # Interface comum TranslationEngine (metadados do motor)
+    # ===================================================
+    engine_id = "google"
+    engine_label = "Google Translate"
+    needs_config = False
+    config_fields: List[str] = []
+
+    # Idiomas suportados pelo Google Tradutor (subconjunto comum).
+    # O Google aceita "auto" para detecção automática de origem.
+    SUPPORTED_LANGUAGES = [
+        "auto", "en", "pt", "pt_BR", "es", "fr", "de", "it", "ja", "ko",
+        "zh", "zh_CN", "zh_TW", "ar", "hi", "ru", "tr", "pl", "uk",
+        "vi", "th", "id", "nl", "sv", "no", "da", "fi", "cs", "hu",
+        "ro", "el", "he", "ar",
+    ]
 
     # MyMemory usa códigos de idioma com região (ex: "pt-PT", "en-GB",
     # "pt-BR"), não códigos simples ("pt", "en") nem "auto". Quando o
