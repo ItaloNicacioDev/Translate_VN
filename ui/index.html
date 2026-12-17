@@ -605,15 +605,27 @@
     </div>
   </section>
 
-  <!-- PROVEDORES DE TRADUÇÃO -->
+  <!-- MOTORES DE TRADUÇÃO (Google / IA Local / IA por API) -->
   <section class="screen" id="screen-providers">
     <div class="subpage">
       <div class="subpage-head">
         <button class="back-btn" onclick="nav('home')">&larr;</button>
-        <h2 data-i18n="providers_title">Provedores de Tradução</h2>
+        <h2 data-i18n="engines_title">Motores de Tradução</h2>
       </div>
-      <p class="field-hint" data-i18n="providers_hint">Escolha qual serviço traduz os diálogos. Clique num provedor pra ativá-lo.</p>
+      <p class="field-hint" data-i18n="engines_hint">Escolha o motor de tradução. Cada motor tem suas próprias configurações.</p>
 
+      <!-- Seletor de engine ativo -->
+      <div class="settings-card" style="margin-bottom:16px;">
+        <p class="field-label" style="margin-bottom:8px;">Motor ativo</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="btnEngineGoogle" onclick="selectEngine('google')" style="flex:1;">Google Tradutor</button>
+          <button class="btn" id="btnEngineLocal" onclick="selectEngine('local')" style="flex:1;">IA Local (Offline)</button>
+          <button class="btn" id="btnEngineApi" onclick="selectEngine('api')" style="flex:1;">IA por API (Online)</button>
+        </div>
+        <p id="engineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+      </div>
+
+      <!-- Lista de provedores do Google (mantido) -->
       <div id="providersList"></div>
 
       <div class="settings-card" style="margin-top:6px;">
@@ -630,6 +642,150 @@
         <button class="btn primary" onclick="saveProviders()" data-i18n="save_config_btn">Salvar configurações</button>
       </div>
       <div class="confirm-banner" id="providersBanner" data-i18n="config_saved_banner">Configurações salvas.</div>
+
+      <!-- ============================================= -->
+      <!-- IA LOCAL (Offline)                            -->
+      <!-- ============================================= -->
+      <div class="settings-card" id="engineLocalSection" style="margin-top:16px;display:none;">
+        <div class="subpage-head" style="margin-bottom:12px;">
+          <h3 style="font-size:18px;">IA Local (Offline)</h3>
+        </div>
+        <p class="field-hint" style="margin-bottom:12px;">Modelo M2M100 418M via CTranslate2 (INT8). Funciona 100% offline após a instalação.</p>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Modelo</p>
+          <select id="localModelSelect" class="field-input" style="max-width:300px;">
+            <option value="m2m100_418m_int8">M2M100 418M (INT8) — 100 idiomas</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Dispositivo</p>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="localDeviceGpu" style="width:16px;height:16px;cursor:pointer;"> Usar GPU (CUDA) — opcional, padrão CPU
+          </label>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Tamanho do lote</p>
+          <input type="number" id="localBatchSize" class="field-input" value="8" min="1" max="32" style="width:80px;">
+          <span style="font-size:11px;color:var(--text-faint);">Linhas processadas por lote (menor = menos RAM)</span>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de origem</p>
+          <select id="localSourceLang" class="field-input" style="max-width:200px;">
+            <option value="auto">Detectar automaticamente</option>
+            <option value="en">Inglês</option>
+            <option value="ja">Japonês</option>
+            <option value="zh">Chinês</option>
+            <option value="pt">Português</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de destino</p>
+          <select id="localTargetLang" class="field-input" style="max-width:200px;">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+            <option value="it">Italiano</option>
+            <option value="ja">Japonês</option>
+            <option value="ko">Coreano</option>
+            <option value="zh">Chinês</option>
+          </select>
+        </div>
+
+        <div id="localModelsList" style="margin-bottom:12px;">
+          <p class="field-label">Modelos instalados</p>
+          <div id="localModelsItems" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn" onclick="installLocalModel()" id="btnInstallLocal">Instalar modelo</button>
+          <button class="btn" onclick="removeLocalModel()" id="btnRemoveLocal" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Remover modelo</button>
+          <button class="btn" onclick="testLocalEngine()" id="btnTestLocal">Testar motor</button>
+        </div>
+        <div id="localActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+        <p id="localEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+      </div>
+
+      <!-- ============================================= -->
+      <!-- IA POR API (Online)                            -->
+      <!-- ============================================= -->
+      <div class="settings-card" id="engineApiSection" style="margin-top:16px;display:none;">
+        <div class="subpage-head" style="margin-bottom:12px;">
+          <h3 style="font-size:18px;">IA por API (Online)</h3>
+        </div>
+        <p class="field-hint" style="margin-bottom:12px;">Configure o provedor, modelo e instruções. A chave de API é armazenada com segurança (DPAPI/keyring), nunca em texto puro.</p>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Provedor</p>
+          <select id="apiProviderSelect" class="field-input" style="max-width:250px;">
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="custom">OpenAI-compatible (URL custom)</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Modelo</p>
+          <input type="text" id="apiModelInput" class="field-input" value="gpt-3.5-turbo" placeholder="ex: gpt-4o-mini, deepseek-chat, gemini-1.5-flash">
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">URL base (opcional)</p>
+          <input type="text" id="apiBaseUrlInput" class="field-input" placeholder="https://api.openai.com/v1">
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Chave de API</p>
+          <input type="password" id="apiKeyInput" class="field-input" placeholder="••••••••••••••••">
+          <span style="font-size:11px;color:var(--text-faint);">Armazenada com segurança no cofre do Windows.</span>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Instruções de tradução</p>
+          <textarea id="apiInstructionsInput" class="field-input" rows="4" placeholder="Regras de preservação Ren'Py, glossário, personagens..."></textarea>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de origem</p>
+          <select id="apiSourceLang" class="field-input" style="max-width:200px;">
+            <option value="auto">Detectar automaticamente</option>
+            <option value="en">Inglês</option>
+            <option value="ja">Japonês</option>
+            <option value="zh">Chinês</option>
+            <option value="pt">Português</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de destino</p>
+          <select id="apiTargetLang" class="field-input" style="max-width:200px;">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+          </select>
+        </div>
+
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn" onclick="saveApiKey()" id="btnSaveApiKey">Salvar chave de API</button>
+          <button class="btn" onclick="testApiConnection()" id="btnTestApi">Testar conexão</button>
+          <button class="btn" onclick="clearApiKey()" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Limpar chave</button>
+        </div>
+        <div id="apiActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+        <p id="apiEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+      </div>
     </div>
   </section>
 
@@ -914,7 +1070,9 @@
     autoBackup: true,
     languages: [],
     projects: [],
-    reviewFilter: null
+    reviewFilter: null,
+    enginesData: null,
+    localModels: null
   };
 
   // Textos da interface (PT/EN). Não confundir com state.languages,
