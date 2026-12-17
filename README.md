@@ -180,6 +180,62 @@ Inside a project, follow the options **in order**:
 
 ---
 
+## 🤖 Motores de Tradução por IA
+
+O TranslateVN agora suporta três motores de tradução, intercambiáveis via interface gráfica:
+
+### 1. Google Tradutor (mantido)
+- Gratuito, sem chave de API
+- Requer conexão com a internet
+- Suporta fallback automático para MyMemory em caso de bloqueio
+
+### 2. IA Local (Offline)
+- **Modelo:** M2M100 418M (Meta, licença MIT)
+- **Cobertura:** 100 idiomas, incluindo japonês, chinês e inglês → português brasileiro
+- **Runtime:** CTranslate2 (MIT), quantização INT8
+- **Execução:** CPU por padrão; GPU opcional e nunca obrigatória
+- **Limite de RAM:** máximo 2 GB (modelo + tokenizer + runtime + buffers)
+- **Funcionamento:** completamente offline após o download do modelo
+- **Gerenciamento:** o usuário escolhe quando baixar, atualizar ou remover cada modelo (sem download automático)
+
+### 3. IA por API (Online)
+- **Provedores suportados:** OpenAI, Google Gemini, DeepSeek, OpenRouter e qualquer endpoint compatível com API OpenAI
+- **Configuração:** API Key, URL base, modelo e instruções customizadas
+- **Segurança:** as API Keys são armazenadas no Windows Credential Manager (DPAPI) ou `keyring` — nunca em texto puro no `config.json` nem no código-fonte
+- **Resiliência:** tratamento de erros 401 (autenticação), 429 (limite de requisições com retry) e 5xx (indisponibilidade com retry)
+
+### Preservação de arquivos Ren'Py
+Todos os motores preservam obrigatoriamente:
+- Tags Ren'Py (`{b}`, `{/b}`, `{size=...}`, `{color=#ffffff}`...)
+- Interpolações (`[player_name]`, `[item_count]`...)
+- Quebras de linha escapadas (`\n`)
+- Variáveis (`$ vida_atual`)
+- Aspas escapadas e identificadores de caracteres
+
+### Contexto narrativo (IA por API)
+O motor por API suporta instruções customizadas com:
+- Nomes de personagens
+- Glossário personalizado
+- Personalidade e estilo de fala
+- Contexto anterior/posterior
+
+### Requisitos mínimos
+- Windows 10 ou superior
+- CPU (qualquer processador x86-64 moderno)
+- 4 GB de RAM recomendados (2 GB reservados ao motor local)
+- Conexão com internet apenas para: IA por API, download inicial de modelos locais e atualizações do app
+
+### Licenças
+| Componente | Licença |
+|------------|---------|
+| TranslateVN (código) | MIT |
+| CTranslate2 | MIT |
+| M2M100 418M (modelo) | MIT |
+| keyring | MIT/PSF |
+| deep-translator | MIT |
+
+---
+
 ## License
 
 MIT
