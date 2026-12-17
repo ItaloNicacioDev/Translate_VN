@@ -50,6 +50,10 @@ class ConfigManager:
             "source_language": "auto",
             "target_language": "pt",
         },
+        # IA Local habilitada/desabilitada pelo usuário (controle persistente)
+        "local_ai_enabled": False,
+        # Caminho da pasta onde o modelo está instalado (escolhido pelo usuário)
+        "local_model_path": "",
         # Configurações do motor por API (IA online)
         "api_ai": {
             "provider": "openai",
