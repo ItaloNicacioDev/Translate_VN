@@ -88,7 +88,6 @@ from engine.renpy.parser import RenPyParser
 from engine.renpy.compiler import RenPyCompiler
 from engine.renpy.patcher import RenPyPatcher
 
-from core.translator import Translator
 from core.plugin_manager import PluginManager
 from core.updater import Updater
 from core.version import APP_VERSION
@@ -98,7 +97,7 @@ from core.version import APP_VERSION
 # ===========================================================
 from core.translation_interface import TranslationEngine
 from core.ai_local import LocalAIEngine, PRIORITY_PAIRS
-from core.ai_api import APIAIEngine
+from core.groq_api import GroqApiEngine
 from core.ai_model_manager import AIModelManager
 from core.credential_manager import credential_manager
 
@@ -170,27 +169,24 @@ class Api:
         self.compiler = RenPyCompiler()
         self.patcher = RenPyPatcher()
 
-        self.translator = Translator()
-
         # ===================================================
         # Motores de IA (local e por API)
         # ===================================================
         self.ai_local = LocalAIEngine()
-        self.ai_api = APIAIEngine()
+        self.groq_api = GroqApiEngine()
         self.model_manager = AIModelManager()
 
         # Registry de engines disponíveis (intercambiáveis)
         self._engines: dict = {
-            "google": self.translator,
             "local": self.ai_local,
-            "api": self.ai_api,
+            "groq": self.groq_api,
         }
 
         # Engine ativo (determinado pela config salvada)
         config = self.project_manager.config
-        self._active_engine_id = config.get("translation_engine", "google")
+        self._active_engine_id = config.get("translation_engine", None)
         if self._active_engine_id not in self._engines:
-            self._active_engine_id = "google"
+            self._active_engine_id = None
 
         # Aplica as configurações salvas de cada engine
         self._apply_saved_translation_engine()
@@ -211,8 +207,6 @@ class Api:
         for plugin_info in self.plugin_manager.list_plugins():
             if plugin_info.metadata.enabled:
                 self.plugin_manager.enable_plugin(plugin_info.name)
-
-        self._apply_saved_translation_provider()
 
         # ===================================================
         # Atualizacoes automaticas via GitHub Releases (ver
@@ -457,6 +451,11 @@ class Api:
             ).split("_")[0]
 
             engine = self.get_active_engine()
+            if engine is None:
+                raise RuntimeError(
+                    "Nenhum motor de tradução selecionado. "
+                    "Escolha IA Local ou Groq API em Configurações."
+                )
             engine.set_target_language(target)
 
             # Idioma de ORIGEM detectado do projeto (ex: "en", "pt", "ja").
@@ -1145,118 +1144,51 @@ class Api:
         return self._wrap(self.project_manager.config.update, data)
 
     # ===================================================
-    # Provedores de tradução
+    # Groq API - configuração e gerenciamento
     # ===================================================
 
-    def _apply_saved_translation_provider(self):
-        """Aplica no self.translator as preferências de provedor
-        salvas no config.json (chamado ao iniciar a Api, e de novo
-        toda vez que o usuário salva a tela de Provedores). Configs
-        antigas (de antes desse recurso existir) simplesmente não
-        têm essas chaves, então tudo aqui usa .get(..., padrão)."""
-
-        config = self.project_manager.config
-
-        provider = config.get("translation_provider", "google")
-
-        if provider not in Translator.PROVIDERS:
-            provider = "google"
-
-        provider_settings = config.get(
-            "translation_provider_settings", {}
-        ) or {}
-
-        fallback_enabled = config.get(
-            "translation_fallback_enabled", True
-        )
-
-        fallback_order = config.get(
-            "translation_fallback_order",
-            list(Translator.DEFAULT_FALLBACK_ORDER)
-        )
-
-        self.translator.provider_settings = dict(provider_settings)
-        self.translator.provider_id = provider
-        self.translator.fallback_enabled = bool(fallback_enabled)
-        self.translator.set_fallback_order(fallback_order)
-
-    def get_translation_providers(self):
-        """Devolve tudo que a tela de Provedores de Tradução precisa
-        pra se desenhar: lista de provedores disponíveis (com seus
-        campos extras), qual está ativo, as configs salvas de cada
-        um (chaves de API etc.) e as preferências de fallback."""
-
+    def get_groq_models(self):
+        """Consulta a API Groq para obter lista de modelos disponíveis."""
         def _get():
-
-            config = self.project_manager.config
-
+            ok, models, error = self.groq_api.fetch_available_models()
             return {
-                "providers": [
-                    {"id": provider_id, **meta}
-                    for provider_id, meta in Translator.PROVIDERS.items()
-                ],
-                "active_provider": config.get(
-                    "translation_provider", "google"
-                ),
-                "provider_settings": config.get(
-                    "translation_provider_settings", {}
-                ) or {},
-                "fallback_enabled": config.get(
-                    "translation_fallback_enabled", True
-                ),
-                "fallback_order": config.get(
-                    "translation_fallback_order",
-                    list(Translator.DEFAULT_FALLBACK_ORDER)
-                ),
+                "ok": ok,
+                "models": models,
+                "error": error,
             }
 
         return self._wrap(_get)
 
-    def save_translation_providers(
-        self,
-        active_provider: str,
-        provider_settings: dict,
-        fallback_enabled: bool,
-        fallback_order: list
-    ):
-        """Salva as preferências de provedor de tradução e já
-        aplica na instância ativa do tradutor (efeito imediato,
-        sem precisar reiniciar o app)."""
-
+    def save_groq_api_key(self, api_key: str):
+        """Grava a API Key da Groq no cofre seguro."""
         def _save():
+            ok = self.groq_api.save_api_key(api_key)
+            if not ok:
+                raise RuntimeError("Falha ao gravar a chave da Groq no cofre seguro.")
+            return {"saved": True, "backend": credential_manager.storage_backend()}
 
-            if active_provider not in Translator.PROVIDERS:
-                raise ValueError(
-                    f"Provedor de tradução desconhecido: {active_provider}"
-                )
+        return self._wrap(_save, lock=False)
 
-            meta = Translator.PROVIDERS[active_provider]
+    def clear_groq_api_key(self):
+        """Remove a API Key da Groq do cofre seguro."""
+        def _clear():
+            ok = self.groq_api.clear_api_key()
+            if not ok:
+                raise RuntimeError("Falha ao remover a chave da Groq do cofre seguro.")
+            return {"cleared": True}
 
-            has_key = bool(
-                (provider_settings.get(active_provider) or {}).get("api_key")
-            )
+        return self._wrap(_clear, lock=False)
 
-            if meta["requires_api_key"] and not has_key:
-                raise ValueError(
-                    f"{meta['label']} exige uma chave de API. Preencha "
-                    "o campo antes de salvar, ou escolha outro provedor."
-                )
+    def test_groq_connection(self):
+        """Testa a conexão com a API Groq."""
+        def _test():
+            ok, error = self.groq_api.test_connection()
+            return {"ok": ok, "error": error}
 
-            self.project_manager.config.update({
-                "translation_provider": active_provider,
-                "translation_provider_settings": provider_settings,
-                "translation_fallback_enabled": bool(fallback_enabled),
-                "translation_fallback_order": fallback_order,
-            })
-
-            self._apply_saved_translation_provider()
-
-            return {"applied": True}
-
-        return self._wrap(_save)
+        return self._wrap(_test, lock=False)
 
     # ===================================================
-    # Engine de tradução ativo (Google / Local / API)
+    # Engine de tradução ativo (Local / Groq)
     # ===================================================
     def _apply_saved_translation_engine(self):
         """
@@ -1266,10 +1198,14 @@ class Api:
         """
         config = self.project_manager.config
 
-        engine_id = config.get("translation_engine", "google")
-        if engine_id not in self._engines:
-            engine_id = "google"
+        engine_id = config.get("translation_engine", None)
+        if engine_id is not None and engine_id not in self._engines:
+            engine_id = None
         self._active_engine_id = engine_id
+
+        # Se não há engine ativo, não aplica configurações
+        if engine_id is None:
+            return
 
         engine = self._engines[engine_id]
 
@@ -1280,15 +1216,15 @@ class Api:
             local_cfg = config.get("local_ai", {}) or {}
             engine_config.update(local_cfg)
 
-        if engine_id == "api":
-            api_cfg = config.get("api_ai", {}) or {}
-            engine_config.update(api_cfg)
+        if engine_id == "groq":
+            groq_cfg = config.get("groq_api", {}) or {}
+            engine_config.update(groq_cfg)
             # Se há marcador de chave armazenada, a key está no cofre
-            if api_cfg.get("api_key_stored"):
+            if groq_cfg.get("api_key_stored"):
                 engine.api_key_stored = True
             # Restaura instruções de contexto narrativo
-            if api_cfg.get("instructions"):
-                engine._instructions = api_cfg["instructions"]
+            if groq_cfg.get("instructions"):
+                engine._instructions = groq_cfg["instructions"]
 
         engine.set_config(engine_config)
 
@@ -1302,7 +1238,7 @@ class Api:
 
     def get_active_engine(self) -> TranslationEngine:
         """Retorna a instância do engine de tradução atualmente ativo."""
-        return self._engines.get(self._active_engine_id, self.translator)
+        return self._engines.get(self._active_engine_id)
 
     def get_translation_engines(self):
         """
@@ -1357,7 +1293,7 @@ class Api:
         aplicando imediatamente.
         """
         def _save():
-            if engine_id not in self._engines:
+            if engine_id is not None and engine_id not in self._engines:
                 raise ValueError(f"Engine de tradução desconhecido: {engine_id}")
 
             # Se for engine local e não há modelo instalado, avisa
@@ -1379,9 +1315,9 @@ class Api:
                 self.project_manager.config.update({
                     "local_ai": engine_settings,
                 })
-            elif engine_id == "api":
+            elif engine_id == "groq":
                 self.project_manager.config.update({
-                    "api_ai": engine_settings,
+                    "groq_api": engine_settings,
                 })
 
             self._apply_saved_translation_engine()
