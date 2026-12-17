@@ -257,3 +257,5 @@ database.db
 __pycache__/gui_api.cpython-314.pyc
 core/__pycache__/translator.cpython-314.pyc
 logs/2026-12-16.log
+tests/test_ai_engines.py
+tests/*
