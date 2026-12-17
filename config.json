@@ -15,5 +15,8 @@
         "google",
         "mymemory"
     ],
-    "translation_provider_settings": {}
+    "translation_provider_settings": {},
+    "groq_api": {
+        "api_key_stored": true
+    }
 }
