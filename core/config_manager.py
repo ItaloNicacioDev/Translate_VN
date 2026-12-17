@@ -36,7 +36,30 @@ class ConfigManager:
         "translation_fallback_order": ["google", "mymemory"],
         # Configurações por provedor (principalmente chaves de API),
         # indexado pelo id do provedor: {"deepl": {"api_key": "..."}}
-        "translation_provider_settings": {}
+        "translation_provider_settings": {},
+        # Engine de tradução ativo: "google" | "local" | "api"
+        "translation_engine": "google",
+        # Configurações específicas do engine ativo
+        "translation_engine_settings": {},
+        # Configurações do motor local (IA offline)
+        "local_ai": {
+            "model_id": "m2m100_418m_int8",
+            "device": "cpu",
+            "compute_type": "int8",
+            "batch_size": 8,
+            "source_language": "auto",
+            "target_language": "pt",
+        },
+        # Configurações do motor por API (IA online)
+        "api_ai": {
+            "provider": "openai",
+            "model": "gpt-3.5-turbo",
+            "base_url": "",
+            "api_key_stored": False,
+            "instructions": "",
+            "source_language": "auto",
+            "target_language": "pt",
+        },
     }
 
     def __init__(self, config_file: str = "config.json"):
