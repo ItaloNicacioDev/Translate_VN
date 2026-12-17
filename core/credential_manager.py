@@ -348,7 +348,15 @@ class CredentialManager:
         return []
 
     def clear_session(self):
-        """Limpa o cache em memória (útil ao encerrar a aplicação)."""
+        """Limpa o cache em memória e remove credenciais do cofre persistente."""
+        # Remover do cofre persistente (arquivo cifrado no disco)
+        for key in list(self._memory_cache.keys()):
+            try:
+                service, account = key.split(":", 1)
+                self.delete_credential(service, account)
+            except Exception:
+                pass
+        # Limpar cache em memória
         self._memory_cache.clear()
 
 
