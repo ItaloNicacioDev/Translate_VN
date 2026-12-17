@@ -107,28 +107,30 @@ class CredentialManager:
         """Criptografa com DPAPI do usuário atual. Retorna base64."""
         try:
             data = plaintext.encode("utf-16-le")
-            blob_in = ctypes.create_string_buffer(data, len(data))
-            blob_out = ctypes.c_void_p()
+
+            class DATA_BLOB(ctypes.Structure):
+                _fields_ = [("cbData", ctypes.c_uint32),
+                            ("pbData", ctypes.c_char_p)]
+
+            in_blob = DATA_BLOB(len(data), data)
+            out_blob = DATA_BLOB(0, None)
+
             # CRYPTPROTECT_UI_FORBIDDEN = 0x1
             flags = 0x1
             res = ctypes.windll.crypt32.CryptProtectData(
-                ctypes.byref(blob_in),
+                ctypes.byref(in_blob),
                 self._SECRET_PREFIX.encode("utf-16-le"),
                 None,
                 None,
                 None,
                 flags,
-                ctypes.byref(blob_out),
+                ctypes.byref(out_blob),
             )
-            if not res:
+            if not res or out_blob.pbData is None:
                 return None
-            # Ler o blob de saída
-            class DATA_BLOB(ctypes.Structure):
-                _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_void_p)]
-            out = DATA_BLOB.from_address(ctypes.addressof(blob_out.contents))
-            raw = ctypes.string_at(out.pbData, out.cbData)
-            ctypes.windll.kernel32.LocalFree(out.pbData)
+
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
             return base64.b64encode(raw).decode("ascii")
         except Exception as exc:
             self.logger.error(f"DPAPI encrypt falhou: {exc}")
@@ -137,12 +139,14 @@ class CredentialManager:
     def _dpapi_decrypt(self, ciphertext_b64: str) -> Optional[str]:
         try:
             raw = base64.b64decode(ciphertext_b64)
-            blob_in = ctypes.create_string_buffer(raw, len(raw))
-            class DATA_BLOB_IN(ctypes.Structure):
+
+            class DATA_BLOB(ctypes.Structure):
                 _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_void_p)]
-            in_blob = DATA_BLOB_IN(len(raw), ctypes.cast(blob_in, ctypes.c_void_p))
-            blob_out = ctypes.c_void_p()
+                            ("pbData", ctypes.c_char_p)]
+
+            in_blob = DATA_BLOB(len(raw), raw)
+            out_blob = DATA_BLOB(0, None)
+
             flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
             res = ctypes.windll.crypt32.CryptUnprotectData(
                 ctypes.byref(in_blob),
@@ -151,16 +155,13 @@ class CredentialManager:
                 None,
                 None,
                 flags,
-                ctypes.byref(blob_out),
+                ctypes.byref(out_blob),
             )
-            if not res:
+            if not res or out_blob.pbData is None:
                 return None
-            class DATA_BLOB_OUT(ctypes.Structure):
-                _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_void_p)]
-            out = DATA_BLOB_OUT.from_address(ctypes.addressof(blob_out.contents))
-            dec = ctypes.string_at(out.pbData, out.cbData)
-            ctypes.windll.kernel32.LocalFree(out.pbData)
+
+            dec = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
             return dec.decode("utf-16-le")
         except Exception as exc:
             self.logger.error(f"DPAPI decrypt falhou: {exc}")
