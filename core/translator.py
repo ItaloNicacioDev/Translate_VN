@@ -56,40 +56,13 @@ class Translator(TranslationEngine):
 
     @classmethod
     def _protect(cls, text: str):
-        """Substitui trechos sensíveis por placeholders antes de
-        mandar pro tradutor. Retorna (texto_protegido, lista de
-        trechos originais, na ordem dos placeholders)."""
-
-        protected = []
-
-        def _replace(match):
-
-            protected.append(match.group(0))
-
-            return f"tvnph{len(protected) - 1}end"
-
-        protected_text = cls._PROTECTED_PATTERN.sub(_replace, text)
-
-        return protected_text, protected
+        """Substitui trechos sensíveis por placeholders (delegado ao módulo compartilhado)."""
+        return _renpy_protect(text)
 
     @classmethod
     def _restore(cls, text: str, protected: list) -> str:
-        """Reverte os placeholders pros trechos originais, depois
-        que o texto já voltou traduzido."""
-
-        if not protected:
-            return text
-
-        def _replace(match):
-
-            index = int(match.group(1))
-
-            if 0 <= index < len(protected):
-                return protected[index]
-
-            return match.group(0)
-
-        return cls._PLACEHOLDER_RE.sub(_replace, text)
+        """Reverte os placeholders pros trechos originais (delegado ao módulo compartilhado)."""
+        return _renpy_restore(text, protected)
 
     # Quantas traduções em paralelo. Mais rápido, mas também mais
     # chance de o serviço gratuito reclamar de uso excessivo - o
