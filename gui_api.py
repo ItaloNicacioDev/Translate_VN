@@ -121,6 +121,11 @@ class GuiLogHandler(logging.Handler):
 
     def emit(self, record):
 
+        # Se o navegador HF esta ativo, nao tentamos evaluate_js
+        # na janela principal (o contexto JS pode ser da pagina externa).
+        if getattr(self, '_hf_browser_active', False):
+            return
+
         window = self.get_window()
 
         if window is None:
@@ -245,6 +250,11 @@ class Api:
         # existindo no momento em que o Api() e' construido.
         self._window_getter = lambda: None
 
+        # Segunda janela pywebview para o navegador Hugging Face incorporado.
+        # Mantemos a janela principal com a UI do TranslateVN sempre visível.
+        self._hf_window = None
+        self._hf_browser_active = False
+
         # Setado quando uma traducao esta rodando, pra
         # cancel_translation() poder sinalizar ela.
         self._translate_cancel_event = None
@@ -256,7 +266,18 @@ class Api:
     def _push(self, event_name: str, payload: dict):
         """Empurra um evento assincrono pro JS (fora do fluxo normal
         de retorno de uma chamada da Api), tipo progresso de uma
-        acao longa em andamento."""
+        acao longa em andamento.
+
+        Nao executa evaluate_js quando o navegador Hugging Face
+        esta ativo, pois o contexto JS da janela principal nao
+        e' mais o pywebview (foi substituido pela pagina externa
+        anteriormente). Isso evita JavascriptException.
+        """
+
+        # Se o navegador HF esta ativo, nao tentamos evaluate_js
+        # na janela principal (que pode estar mostrando o HF).
+        if self._hf_browser_active:
+            return
 
         window = self._window_getter()
 
@@ -1706,24 +1727,54 @@ class Api:
         return {"ok": True}
 
     def load_huggingface_models(self):
-        """Carrega o site oficial do Hugging Face (https://huggingface.co/models)
-        dentro da janela pywebview, substituindo a interface local temporariamente."""
+        """Abre o site oficial do Hugging Face em uma segunda janela pywebview.
+
+        A janela principal do TranslateVN permanece visível com a barra
+        de navegacao. Isso evita que o contexto JS do pywebview seja
+        substituido pela pagina externa, prevenindo JavascriptException
+        em evaluate_js.
+        """
+        import webview
+
         def _load():
-            window = self._window_getter() if self._window_getter else None
-            if window is None:
-                return {"ok": False, "error": "Janela pywebview não disponível."}
             try:
-                window.load_url("https://huggingface.co/models")
+                # Fecha janela HF anterior se existir
+                if self._hf_window is not None:
+                    try:
+                        self._hf_window.destroy()
+                    except Exception:
+                        pass
+                    self._hf_window = None
+
+                self._hf_window = webview.create_window(
+                    "Hugging Face — Translate VN",
+                    url="https://huggingface.co/models",
+                    width=900,
+                    height=700,
+                    min_size=(600, 400),
+                )
+                self._hf_browser_active = True
                 return {"ok": True, "url": "https://huggingface.co/models"}
             except Exception as exc:
-                self.logger.error(f"Falha ao carregar Hugging Face: {exc}")
+                self.logger.error(f"Falha ao abrir navegador Hugging Face: {exc}")
+                self._hf_browser_active = False
                 return {"ok": False, "error": str(exc)}
 
         return self._wrap(_load, lock=False)
 
     def load_translatevn_ui(self):
-        """Recarrega a interface local do TranslateVN (HTML armazenado)."""
+        """Recarrega a interface local do TranslateVN (HTML armazenado)
+        e fecha o navegador Hugging Face se estiver aberto."""
         def _load():
+            # Fecha a janela HF se estiver aberta
+            if self._hf_window is not None:
+                try:
+                    self._hf_window.destroy()
+                except Exception:
+                    pass
+                self._hf_window = None
+            self._hf_browser_active = False
+
             window = self._window_getter() if self._window_getter else None
             if window is None:
                 return {"ok": False, "error": "Janela pywebview não disponível."}
