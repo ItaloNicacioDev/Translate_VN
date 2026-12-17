@@ -260,3 +260,4 @@ logs/2026-12-16.log
 tests/test_ai_engines.py
 tests/*
 {char}.log
+logs/2026-12-17.log
