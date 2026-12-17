@@ -59,6 +59,44 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_CHAT_ENDPOINT = "/chat/completions"
 GROQ_MODELS_ENDPOINT = "/models"
 
+# Modelos confirmados como disponíveis no plano Free da Groq,
+# conforme documentação oficial (https://console.groq.com/docs/models).
+# Essa classificação NÃO vem da API /models; é mantida separadamente
+# com fonte e data de atualização para não classificar incorretamente
+# apenas com base na presença na resposta da API.
+GROQ_FREE_MODELS: Dict[str, Dict[str, Any]] = {
+    "llama-3.1-8b-instant": {
+        "provider": "Groq",
+        "free_tier": True,
+        "context_window": 131072,
+        "notes": "Modelo de propósito geral rápido, ideal para tradução.",
+        "source": "https://console.groq.com/docs/models",
+        "last_updated": "2024-12",
+    },
+    "gemma-7b-it": {
+        "provider": "Google",
+        "free_tier": True,
+        "context_window": 8192,
+        "notes": "Modelo leve da família Gemma, instrucionado.",
+        "source": "https://console.groq.com/docs/models",
+        "last_updated": "2024-12",
+    },
+    "gemma2-9b-it": {
+        "provider": "Google",
+        "free_tier": True,
+        "context_window": 8192,
+        "notes": "Versão maior da família Gemma, instrucionado.",
+        "source": "https://console.groq.com/docs/models",
+        "last_updated": "2024-12",
+    },
+}
+
+# Modelos conhecidos como NÃO gratuitos (plano pago) na Groq.
+GROQ_PAID_MODELS: Dict[str, str] = {
+    "llama-3.1-70b-versatile": "Plano pago",
+    "mixtral-8x7b-32768": "Plano pago",
+}
+
 
 class GroqApiEngine(TranslationEngine):
     """
@@ -92,7 +130,7 @@ class GroqApiEngine(TranslationEngine):
         self._target_language: str = "pt"
 
         # Cache da lista de modelos disponíveis na Groq
-        self._available_models: List[str] = []
+        self._available_models: List[Dict[str, Any]] = []
         self._models_fetched: bool = False
 
         # Serviço usado no cofre de credenciais
@@ -371,28 +409,43 @@ class GroqApiEngine(TranslationEngine):
     # --------------------------------------------------------------
     # Listagem dinâmica de modelos da Groq
     # --------------------------------------------------------------
-    def fetch_available_models(self) -> Tuple[bool, List[str], Optional[str]]:
+    def fetch_available_models(
+        self,
+        api_key: Optional[str] = None,
+    ) -> Tuple[bool, List[Dict[str, Any]], Optional[str]]:
         """
         Consulta a API Groq para obter a lista de modelos disponíveis.
-        Retorna (sucesso, lista_de_modelos, mensagem_erro).
 
-        Diferencia erros:
-        - 401/403: erro de autenticação (chave inválida)
-        - 429: limite de requisições excedido
-        - 5xx: servidor indisponível
-        - timeout/conexão: falha de rede
+        Se api_key for fornecido, usa essa chave (não salva no cofre).
+        Caso contrário, usa a chave armazenada no cofre seguro.
+
+        Retorna (sucesso, lista_de_modelos_com_metadados, mensagem_erro).
+
+        Cada item da lista é um dict com:
+          - id: ID do modelo na Groq
+          - object: tipo do objeto (geralmente "model")
+          - created: timestamp de criação
+          - owned_by: organização responsável
+          - free_tier: bool ou None (True se confirmado no plano Free,
+            False se confirmado como pago, None se não confirmado)
+          - context_window: tamanho do contexto, quando conhecido
+          - notes: observações adicionais
+          - source: fonte da classificação de preço
+          - last_updated: data da última atualização dos metadados
         """
-        if not self._api_key_stored and not self._get_api_key():
+        # Usa a chave fornecida ou a do cofre
+        if api_key is not None:
+            effective_key = api_key
+        else:
+            effective_key = self._get_api_key()
+
+        if not effective_key:
             return False, [], "Nenhuma API Key da Groq configurada."
 
         base_url = (self._base_url or GROQ_BASE_URL).rstrip("/")
         url = f"{base_url}{GROQ_MODELS_ENDPOINT}"
-        api_key = self._get_api_key()
-        if not api_key:
-            return False, [], "API Key da Groq não encontrada no cofre seguro."
-
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {effective_key}",
         }
 
         try:
@@ -402,14 +455,55 @@ class GroqApiEngine(TranslationEngine):
                     data = resp.json()
                 except (ValueError, KeyError):
                     return False, [], "Resposta da API Groq não contém JSON válido."
+
                 models = []
                 for item in data.get("data", []):
                     model_id = item.get("id")
-                    if model_id:
-                        models.append(model_id)
+                    if not model_id:
+                        continue
+
+                    # Determina classificação de preço (não vem da API)
+                    free_tier = None
+                    notes = ""
+                    source = ""
+                    last_updated = ""
+                    context_window = None
+
+                    if model_id in GROQ_FREE_MODELS:
+                        meta = GROQ_FREE_MODELS[model_id]
+                        free_tier = True
+                        notes = meta["notes"]
+                        source = meta["source"]
+                        last_updated = meta["last_updated"]
+                        context_window = meta.get("context_window")
+                    elif model_id in GROQ_PAID_MODELS:
+                        free_tier = False
+                        notes = GROQ_PAID_MODELS[model_id]
+
+                    models.append({
+                        "id": model_id,
+                        "object": item.get("object", "model"),
+                        "created": item.get("created"),
+                        "owned_by": item.get("owned_by", "desconhecido"),
+                        "free_tier": free_tier,
+                        "context_window": context_window,
+                        "notes": notes,
+                        "source": source,
+                        "last_updated": last_updated,
+                    })
+
+                # Ordena: gratuitos primeiro, depois pagos, depois não classificados
+                models.sort(key=lambda m: (
+                    0 if m["free_tier"] is True else
+                    1 if m["free_tier"] is None else
+                    2,
+                    m["id"].lower()
+                ))
+
                 self._available_models = models
                 self._models_fetched = True
                 return True, models, None
+
             elif resp.status_code in (401, 403):
                 return False, [], "Erro de autenticação (401/403). A API Key da Groq pode ser inválida ou expirada."
             elif resp.status_code == 429:
@@ -428,7 +522,7 @@ class GroqApiEngine(TranslationEngine):
         except requests.exceptions.RequestException as exc:
             return False, [], f"Erro ao consultar modelos da Groq: {exc}"
 
-    def get_available_models(self) -> List[str]:
+    def get_available_models(self) -> List[Dict[str, Any]]:
         """Retorna a lista de modelos em cache, se já foi buscada."""
         return list(self._available_models)
 
@@ -523,6 +617,3 @@ class GroqApiEngine(TranslationEngine):
         """A Groq suporta ampla cobertura de idiomas; retorna lista indicativa."""
         return ["auto", "en", "pt", "es", "fr", "de", "it", "ja", "ko",
                 "zh", "ar", "hi", "ru", "tr", "pl", "uk", "vi", "th", "id"]
-
-
-__all__ = ["GroqApiEngine"]
