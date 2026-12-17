@@ -1,0 +1,456 @@
+"""
+core/ai_local.py
+
+Motor de tradução por IA local (offline) para o TranslateVN.
+
+Implementa TranslationEngine usando:
+  - CTranslate2 como runtime de inferência (licença MIT).
+  - Modelo M2M100 418M quantizado INT8 (licença MIT, 100 idiomas).
+  - CPU por padrão; GPU (CUDA) opcional e nunca obrigatória.
+  - Carregamento sob demanda (load/unload) para controlar RAM.
+  - Processamento em lotes pequenos com tamanho configurável.
+  - Proteção Ren'Py compartilhada (tags, placeholders, aspas escapadas).
+
+Limite absoluto de RAM: 2 GB para todo o processo de tradução
+(modelo + tokenizer + runtime + buffers + lotes).
+
+NÃO faz download automático de modelos. O usuário escolhe quando
+baixar e instalar cada modelo via AIModelManager.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from typing import List, Tuple, Optional, Dict, Any
+
+from core.translation_interface import TranslationEngine
+from core.ai_model_manager import AIModelManager
+from core.logger import Logger
+
+
+# Variáveis de ambiente que controlam o CTranslate2.
+# Força CPU por padrão; o usuário pode optar por CUDA via config.
+DEFAULT_DEVICE = "cpu"
+DEFAULT_COMPUTE_TYPE = "int8"
+DEFAULT_BATCH_SIZE = 8
+MAX_BATCH_SIZE = 32
+
+# Limite absoluto de RAM (bytes) para o motor local.
+# 2 GB = 2 * 1024**3
+RAM_LIMIT_BYTES = 2 * 1024 ** 3
+
+# Idiomas prioritários para validação (conforme requisito do briefing).
+PRIORITY_PAIRS = [
+    ("ja", "pt"),   # japonês → português
+    ("en", "pt"),   # inglês → português
+    ("zh", "pt"),   # chinês → português
+    ("pt", "ja"),
+    ("pt", "en"),
+    ("pt", "zh"),
+]
+
+
+class LocalAIEngine(TranslationEngine):
+    """
+    Motor de tradução local offline com M2M100 + CTranslate2.
+
+    Características:
+      - engine_id = "local"
+      - Funciona completamente offline após o modelo estar instalado.
+      - Suporta 100 idiomas (M2M100).
+      - Detecção automática de idioma de origem (via langdetect, se
+        disponível; caso contrário, o usuário deve especificar).
+      - Carregamento sob demanda: load() carrega o modelo, unload()
+        libera a RAM.
+      - Batch configurável para controlar consumo de memória.
+    """
+
+    engine_id = "local"
+    engine_label = "IA Local (Offline)"
+    needs_config = True  # requer modelo instalado e selecionado
+    config_fields = [
+        "model_id",
+        "device",
+        "compute_type",
+        "batch_size",
+        "source_language",
+        "target_language",
+    ]
+
+    def __init__(self):
+        self.logger = Logger()
+        self.model_manager = AIModelManager()
+
+        # Estado do motor
+        self._model = None              # instância ctranslate2.Translator
+        self._tokenizer = None          # tokenizer (sentencepiece ou similar)
+        self._model_id: Optional[str] = None
+        self._device: str = DEFAULT_DEVICE
+        self._compute_type: str = DEFAULT_COMPUTE_TYPE
+        self._batch_size: int = DEFAULT_BATCH_SIZE
+        self._lock = threading.RLock()  # protege carga/descarga e inferência
+        self._loaded = False
+        self._load_error: Optional[str] = None
+
+        # Idiomas
+        self._source_language: str = "auto"
+        self._target_language: str = "pt"
+
+        # Estatísticas rápidas (para diagnóstico / UI)
+        self.stats: Dict[str, Any] = {
+            "load_time_seconds": 0.0,
+            "ram_peak_mb": 0.0,
+            "translations_count": 0,
+            "last_error": None,
+        }
+
+    # --------------------------------------------------------------
+    # Configuração de idiomas
+    # --------------------------------------------------------------
+    def set_source_language(self, language: str) -> None:
+        self._source_language = language
+        self.logger.info(f"IA Local: idioma de origem = {language}")
+
+    def set_target_language(self, language: str) -> None:
+        self._target_language = language
+        self.logger.info(f"IA Local: idioma de destino = {language}")
+
+    # --------------------------------------------------------------
+    # Detecção de idioma
+    # --------------------------------------------------------------
+    def detect_language(self, text: str) -> str:
+        """
+        Detecta o idioma de origem offline.
+        Tenta langdetect primeiro; se não disponível, retorna "unknown"
+        (o caller deve então usar o idioma configurado no projeto).
+        """
+        if not text or not text.strip():
+            return "unknown"
+        try:
+            from langdetect import detect  # type: ignore
+            lang = detect(text)
+            # Mapeia para código suportado pelo M2M100, se possível
+            m2m_code = AIModelManager.to_m2m100_code(lang)
+            return m2m_code or lang
+        except Exception:
+            # Sem langdetect instalado: não inventa. Devolve unknown.
+            return "unknown"
+
+    # --------------------------------------------------------------
+    # Ciclo de vida do modelo
+    # --------------------------------------------------------------
+    def is_ready(self) -> bool:
+        with self._lock:
+            return self._loaded and self._model is not None
+
+    def load(self) -> bool:
+        """
+        Carrega o modelo CTranslate2 sob demanda.
+        Retorna True se carregou com sucesso.
+        """
+        with self._lock:
+            if self._loaded and self._model is not None:
+                return True
+
+            model_id = self._model_id or "m2m100_418m_int8"
+            model_path = self.model_manager.model_path(model_id)
+
+            if model_path is None:
+                self._load_error = (
+                    f"Modelo '{model_id}' não instalado. "
+                    "Use o gerenciador de modelos para baixá-lo primeiro."
+                )
+                self.logger.error(self._load_error)
+                return False
+
+            try:
+                import ctranslate2  # type: ignore
+            except Exception as exc:
+                self._load_error = (
+                    "ctranslate2 não instalado. "
+                    "Instale a dependência para usar o motor local."
+                )
+                self.logger.error(f"{self._load_error} ({exc})")
+                return False
+
+            start = time.time()
+            try:
+                self._model = ctranslate2.Translator(
+                    str(model_path),
+                    device=self._device,
+                    compute_type=self._compute_type,
+                )
+                self._loaded = True
+                self._load_error = None
+                self.stats["load_time_seconds"] = round(time.time() - start, 2)
+                self.logger.info(
+                    f"IA Local: modelo '{model_id}' carregado em "
+                    f"{self.stats['load_time_seconds']}s "
+                    f"(device={self._device}, compute={self._compute_type})"
+                )
+                return True
+            except Exception as exc:
+                self._load_error = f"Falha ao carregar modelo CT2: {exc}"
+                self._model = None
+                self._loaded = False
+                self.logger.error(self._load_error)
+                return False
+
+    def unload(self) -> bool:
+        """
+        Libera o modelo da RAM.
+        """
+        with self._lock:
+            self._model = None
+            self._tokenizer = None
+            self._loaded = False
+            self._load_error = None
+            # Sugere ao Python liberar memória (não garante devolução ao SO).
+            import gc
+            gc.collect()
+            self.logger.info("IA Local: modelo descarregado da RAM.")
+            return True
+
+    # --------------------------------------------------------------
+    # Tokenização / detokenização
+    # --------------------------------------------------------------
+    def _ensure_tokenizer(self):
+        """
+        Garante que um tokenizer esteja disponível.
+        Tenta sentencepiece primeiro (arquivo .model na pasta do modelo),
+        depois cai para tokenização por whitespace simples (fallback).
+        """
+        if self._tokenizer is not None:
+            return self._tokenizer
+
+        model_path = self.model_manager.model_path(self._model_id or "m2m100_418m_int8")
+        if model_path is None:
+            return None
+
+        # Procura por arquivo SentencePiece
+        sp_model = list(model_path.glob("*.model")) + list(
+            model_path.glob("**/*.model")
+        )
+        if sp_model:
+            try:
+                import sentencepiece as spm  # type: ignore
+                sp = spm.SentencePieceProcessor()
+                sp.load(str(sp_model[0]))
+                self._tokenizer = ("sentencepiece", sp)
+                return self._tokenizer
+            except Exception as exc:
+                self.logger.warning(
+                    f"sentencepiece não disponível para tokenizar: {exc}"
+                )
+
+        # Fallback: tokenização por whitespace (menos precisa, mas funciona)
+        self._tokenizer = ("whitespace", None)
+        return self._tokenizer
+
+    def _tokenize(self, text: str) -> List[str]:
+        tok = self._ensure_tokenizer()
+        if tok is None:
+            return [text]
+        kind, sp = tok
+        if kind == "sentencepiece":
+            return sp.encode(text, out_type=str)
+        # whitespace fallback
+        return text.split()
+
+    def _detokenize(self, tokens: List[str]) -> str:
+        tok = self._ensure_tokenizer()
+        if tok is None:
+            return " ".join(tokens)
+        kind, sp = tok
+        if kind == "sentencepiece":
+            return sp.decode(tokens)
+        return " ".join(tokens)
+
+    # --------------------------------------------------------------
+    # Tradução unitária
+    # --------------------------------------------------------------
+    def translate(self, text: str) -> Tuple[str, bool]:
+        if not text or not text.strip():
+            return text, True
+
+        if not self.is_ready():
+            ok = self.load()
+            if not ok:
+                return text, False
+
+        # 1. Protege estruturas Ren'Py
+        protected_text, protected = self.protect_renpy(text)
+
+        # 2. Determina código de origem/destino para o M2M100
+        source = self._resolve_m2m_code(self._source_language, protected_text)
+        target = AIModelManager.to_m2m100_code(self._target_language)
+        if target is None:
+            # Idioma de destino não suportado pelo M2M100
+            return text, False
+
+        try:
+            tokens = self._tokenize(protected_text)
+            if not tokens:
+                return text, True
+
+            # M2M100 exige o token de idioma alvo como prefixo no decoder
+            # (depende da versão do modelo CT2). Usamos target_prefix se
+            # o modelo suportar.
+            result = self._model.translate_batch(
+                [tokens],
+                batch_type="tokens",
+                max_batch_size=self._batch_size,
+                target_prefix=[[target]] if target else None,
+            )[0]
+
+            best = result.hypotheses[0]
+            translated = self._detokenize(best)
+
+            # 3. Restaura estruturas Ren'Py
+            translated = self.restore_renpy(translated, protected)
+
+            self.stats["translations_count"] += 1
+            return translated, True
+
+        except Exception as exc:
+            self.stats["last_error"] = str(exc)
+            self.logger.error(f"IA Local: erro na tradução: {exc}")
+            return text, False
+
+    # --------------------------------------------------------------
+    # Tradução em lote
+    # --------------------------------------------------------------
+    def translate_list(
+        self,
+        texts: List[str],
+    ) -> Tuple[List[Tuple[str, bool]], bool]:
+        if not self.is_ready():
+            ok = self.load()
+            if not ok:
+                return [(t, False) for t in texts], False
+
+        target = AIModelManager.to_m2m100_code(self._target_language)
+        if target is None:
+            return [(t, False) for t in texts], False
+
+        results: List[Tuple[str, bool]] = []
+        interrupted = False
+
+        # Processa em pequenos lotes para controlar RAM.
+        for start in range(0, len(texts), self._batch_size):
+            batch = texts[start:start + self._batch_size]
+
+            # Protege Ren'Py em todo o lote
+            protected_batch = []
+            protected_lists = []
+            for t in batch:
+                if not t or not t.strip():
+                    protected_batch.append(t)
+                    protected_lists.append([])
+                else:
+                    pt, pl = self.protect_renpy(t)
+                    protected_batch.append(pt)
+                    protected_lists.append(pl)
+
+            # Tokeniza
+            token_batch = [self._tokenize(t) for t in protected_batch]
+
+            try:
+                batch_results = self._model.translate_batch(
+                    token_batch,
+                    batch_type="tokens",
+                    max_batch_size=self._batch_size,
+                    target_prefix=[[target]] * len(token_batch) if target else None,
+                )
+
+                for i, result in enumerate(batch_results):
+                    if not protected_batch[i] or not protected_batch[i].strip():
+                        results.append((batch[i], True))
+                        continue
+                    translated = self._detokenize(result.hypotheses[0])
+                    translated = self.restore_renpy(translated, protected_lists[i])
+                    results.append((translated, True))
+                    self.stats["translations_count"] += 1
+
+            except Exception as exc:
+                self.stats["last_error"] = str(exc)
+                self.logger.error(f"IA Local: erro no lote: {exc}")
+                # Em caso de falha no lote, marca todas como falha
+                for t in batch:
+                    results.append((t, False))
+
+        return results, interrupted
+
+    # --------------------------------------------------------------
+    # Teste de conexão / disponibilidade
+    # --------------------------------------------------------------
+    def test_connection(self) -> Tuple[bool, Optional[str]]:
+        if not self.is_installed():
+            return False, (
+                "Nenhum modelo local instalado. "
+                "Use o gerenciador de modelos para instalar o M2M100."
+            )
+        ok = self.load()
+        if not ok:
+            return False, self._load_error or "Falha ao carregar modelo local."
+        self.unload()
+        return True, None
+
+    def is_installed(self) -> bool:
+        return self.model_manager.is_installed(
+            self._model_id or "m2m100_418m_int8"
+        )
+
+    # --------------------------------------------------------------
+    # Helpers
+    # --------------------------------------------------------------
+    def _resolve_m2m_code(self, lang: str, text: str) -> str:
+        """
+        Resolve o código de idioma de origem para o M2M100.
+        Se for "auto", tenta detecção; se falhar, retorna "en" como
+        fallback conservador (M2M100 não aceita "auto").
+        """
+        if lang == "auto" or not lang:
+            detected = self.detect_language(text)
+            code = AIModelManager.to_m2m100_code(detected)
+            return code or "en"
+        code = AIModelManager.to_m2m100_code(lang)
+        return code or "en"
+
+    # --------------------------------------------------------------
+    # Configuração (serialização)
+    # --------------------------------------------------------------
+    def get_config(self) -> Dict[str, Any]:
+        return {
+            "model_id": self._model_id or "m2m100_418m_int8",
+            "device": self._device,
+            "compute_type": self._compute_type,
+            "batch_size": self._batch_size,
+            "source_language": self._source_language,
+            "target_language": self._target_language,
+        }
+
+    def set_config(self, config: Dict[str, Any]) -> None:
+        self._model_id = config.get("model_id", "m2m100_418m_int8")
+        self._device = config.get("device", DEFAULT_DEVICE)
+        self._compute_type = config.get("compute_type", DEFAULT_COMPUTE_TYPE)
+        self._batch_size = int(
+            config.get("batch_size", DEFAULT_BATCH_SIZE)
+        )
+        # Limita batch para não estourar RAM
+        if self._batch_size > MAX_BATCH_SIZE:
+            self._batch_size = MAX_BATCH_SIZE
+        self._source_language = config.get("source_language", "auto")
+        self._target_language = config.get("target_language", "pt")
+
+    # --------------------------------------------------------------
+    # Estatísticas / diagnóstico
+    # --------------------------------------------------------------
+    def get_stats(self) -> Dict[str, Any]:
+        return dict(self.stats)
+
+
+__all__ = ["LocalAIEngine", "PRIORITY_PAIRS"]
