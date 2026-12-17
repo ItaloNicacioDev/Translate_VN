@@ -622,6 +622,9 @@
           <button class="btn" id="btnEngineLocal" onclick="selectEngine('local')" style="flex:1;">IA Local (Offline)</button>
           <button class="btn" id="btnEngineApi" onclick="selectEngine('api')" style="flex:1;">IA por API (Online)</button>
         </div>
+        <div style="margin-top:8px;">
+          <button class="btn ghost" onclick="nav('ai-local')">Configurar IA Local →</button>
+        </div>
         <p id="engineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
       </div>
 
@@ -786,6 +789,110 @@
         <div id="apiActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
         <p id="apiEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
       </div>
+    </div>
+  </section>
+
+  <!-- ============================================= -->
+  <!-- INTELIGÊNCIA ARTIFICIAL LOCAL (Offline)       -->
+  <!-- ============================================= -->
+  <section class="screen" id="screen-ai-local">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2>Inteligência Artificial Local</h2>
+      </div>
+      <p class="field-hint">Configure o motor de tradução offline. O modelo M2M100 funciona 100% localmente, sem conexão com a internet.</p>
+
+      <!-- Controle de ativação -->
+      <div class="settings-card" style="margin-bottom:16px;">
+        <div class="switch-row">
+          <div>
+            <p class="row-title">IA Local habilitada</p>
+            <p class="row-desc" id="aiLocalEnabledDesc">Permite traduzir usando o modelo local M2M100 (offline).</p>
+          </div>
+          <div class="switch" id="aiLocalEnabledSwitch" onclick="toggleLocalAIEnabled()"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <!-- Seleção de pasta de destino -->
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalPathCard" style="display:none;">
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Pasta de instalação do modelo</p>
+          <div class="field-row">
+            <input type="text" id="aiLocalModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" readonly style="flex:1;">
+            <button type="button" class="btn" onclick="pickModelFolder()">Escolher pasta</button>
+          </div>
+          <div id="aiLocalDrivesList" style="margin-top:8px;font-size:11px;color:var(--text-muted);"></div>
+        </div>
+      </div>
+
+      <!-- Estado do modelo -->
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalModelCard" style="display:none;">
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Modelo instalado</p>
+          <div id="aiLocalModelInfo" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Progresso do download</p>
+          <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;height:20px;overflow:hidden;">
+            <div id="aiLocalDownloadProgress" style="background:var(--accent);height:100%;width:0%;transition:width 0.2s;"></div>
+          </div>
+          <span id="aiLocalDownloadStatus" style="font-size:11px;color:var(--text-faint);">Pronto.</span>
+        </div>
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn primary" onclick="installLocalModel()" id="btnInstallLocalModel">Baixar modelo</button>
+          <button class="btn" onclick="updateLocalModel()" id="btnUpdateLocalModel">Atualizar modelo</button>
+          <button class="btn" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModelFromUI()">Remover modelo</button>
+        </div>
+        <div id="aiLocalActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+      </div>
+
+      <!-- Configurações do motor -->
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalConfigCard" style="display:none;">
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Dispositivo</p>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="aiLocalDeviceGpu" style="width:16px;height:16px;cursor:pointer;"> Usar GPU (CUDA) — opcional, padrão CPU
+          </label>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Tamanho do lote</p>
+          <input type="number" id="aiLocalBatchSize" class="field-input" value="8" min="1" max="32" style="width:80px;">
+          <span style="font-size:11px;color:var(--text-faint);">Linhas por lote (menor = menos RAM)</span>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de origem</p>
+          <select id="aiLocalSourceLang" class="field-input" style="max-width:200px;">
+            <option value="auto">Detectar automaticamente</option>
+            <option value="en">Inglês</option>
+            <option value="ja">Japonês</option>
+            <option value="zh">Chinês</option>
+            <option value="pt">Português</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+          </select>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de destino</p>
+          <select id="aiLocalTargetLang" class="field-input" style="max-width:200px;">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+            <option value="it">Italiano</option>
+            <option value="ja">Japonês</option>
+            <option value="ko">Coreano</option>
+            <option value="zh">Chinês</option>
+          </select>
+        </div>
+        <div class="cta-row">
+          <button class="btn primary" onclick="saveLocalAIConfig()">Salvar configurações</button>
+        </div>
+      </div>
+
+      <p id="aiLocalEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
     </div>
   </section>
 
@@ -1186,7 +1293,28 @@
       engine_status_error:'Erro',
       credential_backend_dpapi:'Windows Credential Manager (DPAPI)',
       credential_backend_keyring:'Keyring',
-      credential_backend_memory:'Apenas sessão (sem persistência)'
+      credential_backend_memory:'Apenas sessão (sem persistência)',
+      // IA Local
+      ai_local_enabled:'IA Local habilitada',
+      ai_local_model_path:'Pasta de instalação do modelo',
+      ai_local_model_installed:'Modelo instalado',
+      ai_local_download_progress:'Progresso do download',
+      ai_local_install_model:'Baixar modelo',
+      ai_local_update_model:'Atualizar modelo',
+      ai_local_remove_model:'Remover modelo',
+      ai_local_device:'Dispositivo',
+      ai_local_batch_size:'Tamanho do lote',
+      ai_local_source_lang:'Idioma de origem',
+      ai_local_target_lang:'Idioma de destino',
+      ai_local_save_config:'Salvar configurações',
+      ai_local_pick_folder:'Escolher pasta',
+      ai_local_drives:'Discos disponíveis',
+      ai_local_model_valid:'Modelo válido',
+      ai_local_model_invalid:'Modelo inválido',
+      ai_local_no_model:'Nenhum modelo instalado.',
+      ai_local_ready:'IA Local: pronta para uso.',
+      ai_local_not_installed:'IA Local: habilitada, mas nenhum modelo instalado.',
+      ai_local_disabled:'IA Local: desabilitada.',
     },
     en: {
       home_title:'Welcome', home_subtitle:"Your Ren'Py visual novel translation studio.",
@@ -1296,7 +1424,28 @@
       engine_status_error:'Error',
       credential_backend_dpapi:'Windows Credential Manager (DPAPI)',
       credential_backend_keyring:'Keyring',
-      credential_backend_memory:'Session only (no persistence)'
+      credential_backend_memory:'Session only (no persistence)',
+      // IA Local
+      ai_local_enabled:'Local AI enabled',
+      ai_local_model_path:'Model installation folder',
+      ai_local_model_installed:'Model installed',
+      ai_local_download_progress:'Download progress',
+      ai_local_install_model:'Download model',
+      ai_local_update_model:'Update model',
+      ai_local_remove_model:'Remove model',
+      ai_local_device:'Device',
+      ai_local_batch_size:'Batch size',
+      ai_local_source_lang:'Source language',
+      ai_local_target_lang:'Target language',
+      ai_local_save_config:'Save settings',
+      ai_local_pick_folder:'Choose folder',
+      ai_local_drives:'Available drives',
+      ai_local_model_valid:'Valid model',
+      ai_local_model_invalid:'Invalid model',
+      ai_local_no_model:'No model installed.',
+      ai_local_ready:'Local AI: ready for use.',
+      ai_local_not_installed:'Local AI: enabled, but no model installed.',
+      ai_local_disabled:'Local AI: disabled.',
     }
   };
 
@@ -1371,6 +1520,9 @@
     if(id==='providers'){
       loadAndRenderProviders();
       loadAndRenderEngines();
+    }
+    if(id==='ai-local'){
+      loadAILocalConfig();
     }
     window.scrollTo({top:0,behavior:'smooth'});
   }
@@ -1644,6 +1796,7 @@
     // Carrega modelos locais se o engine ativo for local
     if(data.active_engine === 'local'){
       loadLocalModels();
+      loadAILocalConfig();
     }
   }
 
@@ -2566,6 +2719,219 @@
   async function deleteDialogueTranslation(id){
     const result = await callApi('delete_dialogue_translation', id);
     if(result !== null) await renderReviewList();
+  }
+
+  // ===========================================================
+  // IA LOCAL - Funções de UI
+  // ===========================================================
+
+  let aiLocalDownloadProgress = 0;
+  let aiLocalDownloadTotal = 0;
+
+  async function loadAILocalConfig(){
+    const result = await callApi('get_local_ai_config');
+    if(!result) return;
+
+    const enabledSwitch = document.getElementById('aiLocalEnabledSwitch');
+    if(enabledSwitch){
+      enabledSwitch.classList.toggle('active', !!result.enabled);
+    }
+    const desc = document.getElementById('aiLocalEnabledDesc');
+    if(desc){
+      desc.textContent = result.enabled
+        ? 'IA Local está habilitada. Traduções offline estão disponíveis.'
+        : 'IA Local está desabilitada. O modelo não será carregado.';
+    }
+
+    const pathCard = document.getElementById('aiLocalPathCard');
+    const modelCard = document.getElementById('aiLocalModelCard');
+    const configCard = document.getElementById('aiLocalConfigCard');
+
+    if(pathCard) pathCard.style.display = result.enabled ? '' : 'none';
+    if(modelCard) modelCard.style.display = (result.enabled && result.model_path) ? '' : 'none';
+    if(configCard) configCard.style.display = (result.enabled && result.installed) ? '' : 'none';
+
+    const pathInput = document.getElementById('aiLocalModelPathInput');
+    if(pathInput){
+      pathInput.value = result.model_path || '';
+    }
+
+    const drivesWrap = document.getElementById('aiLocalDrivesList');
+    if(drivesWrap && result.drives){
+      drivesWrap.innerHTML = 'Discos disponíveis: ' + result.drives.map(d =>
+        '<span style="margin-right:12px;white-space:nowrap;">' + d.letter + ': (' + d.type + ')</span>'
+      ).join('');
+    }
+
+    const modelInfo = document.getElementById('aiLocalModelInfo');
+    if(modelInfo){
+      if(result.installed && result.effective_path){
+        modelInfo.innerHTML =
+          '<strong>' + (result.model_config.model_id || 'M2M100 418M') + '</strong><br>' +
+          'Caminho: ' + result.effective_path + '<br>' +
+          'Status: ' + (result.validation && result.validation.ok ? 'Válido' : 'Inválido') +
+          (result.validation && result.validation.error ? ' — ' + result.validation.error : '');
+      } else {
+        modelInfo.textContent = 'Nenhum modelo instalado.';
+      }
+    }
+
+    const statusEl = document.getElementById('aiLocalEngineStatus');
+    if(statusEl){
+      if(result.enabled && result.installed){
+        statusEl.textContent = 'IA Local: pronta para uso.';
+        statusEl.style.color = 'var(--success)';
+      } else if(result.enabled && !result.installed){
+        statusEl.textContent = 'IA Local: habilitada, mas nenhum modelo instalado.';
+        statusEl.style.color = 'var(--text-muted)';
+      } else {
+        statusEl.textContent = 'IA Local: desabilitada.';
+        statusEl.style.color = 'var(--text-faint)';
+      }
+    }
+
+    const mc = result.model_config || {};
+    document.getElementById('aiLocalDeviceGpu').checked = (mc.device || 'cpu') === 'cuda';
+    document.getElementById('aiLocalBatchSize').value = mc.batch_size || 8;
+    document.getElementById('aiLocalSourceLang').value = mc.source_language || 'auto';
+    document.getElementById('aiLocalTargetLang').value = mc.target_language || 'pt';
+  }
+
+  function toggleLocalAIEnabled(){
+    const enabledSwitch = document.getElementById('aiLocalEnabledSwitch');
+    const isActive = enabledSwitch.classList.toggle('active');
+    const banner = document.getElementById('aiLocalActionBanner');
+    if(banner) banner.classList.remove('show');
+
+    callApi('set_local_ai_enabled', isActive).then(result => {
+      if(result !== null){
+        loadAILocalConfig();
+      } else {
+        enabledSwitch.classList.toggle('active', !isActive);
+      }
+    });
+  }
+
+  async function pickModelFolder(){
+    const result = await callApi('pick_folder_for_model');
+    if(result && result.data){
+      document.getElementById('aiLocalModelPathInput').value = result.data;
+      const val = await callApi('validate_model_path', result.data);
+      const banner = document.getElementById('aiLocalActionBanner');
+      if(banner){
+        if(val && val.ok){
+          banner.textContent = 'Pasta válida para o modelo.';
+          banner.classList.add('show');
+          banner.style.background = 'var(--success-soft)';
+          banner.style.color = 'var(--success)';
+        } else {
+          banner.textContent = 'Pasta não contém um modelo válido. Use "Baixar modelo" para instalar.';
+          banner.classList.add('show');
+        }
+      }
+    }
+  }
+
+  async function saveLocalAIConfig(){
+    const device = document.getElementById('aiLocalDeviceGpu').checked ? 'cuda' : 'cpu';
+    const batch_size = parseInt(document.getElementById('aiLocalBatchSize').value || '8');
+    const source_language = document.getElementById('aiLocalSourceLang').value;
+    const target_language = document.getElementById('aiLocalTargetLang').value;
+    const model_path = document.getElementById('aiLocalModelPathInput').value;
+
+    const engineSettings = {
+      model_id: 'm2m100_418m_int8',
+      device: device,
+      compute_type: 'int8',
+      batch_size: batch_size,
+      source_language: source_language,
+      target_language: target_language,
+    };
+
+    if(model_path){
+      await callApi('set_local_model_path', model_path);
+    }
+
+    const result = await callApi('save_translation_engine', 'local', engineSettings);
+    if(result !== null){
+      const banner = document.getElementById('providersBanner');
+      if(banner){
+        banner.textContent = 'Configurações de IA Local salvas.';
+        banner.classList.add('show');
+        setTimeout(()=>banner.classList.remove('show'), 2200);
+      }
+      loadAILocalConfig();
+    }
+  }
+
+  async function installLocalModel(){
+    const modelPath = document.getElementById('aiLocalModelPathInput').value;
+    const btn = document.getElementById('btnInstallLocalModel');
+    const progress = document.getElementById('aiLocalDownloadProgress');
+    const status = document.getElementById('aiLocalDownloadStatus');
+    const banner = document.getElementById('aiLocalActionBanner');
+
+    if(!modelPath){
+      if(banner){ banner.textContent = 'Escolha uma pasta de destino primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Baixando...'; }
+    if(progress) progress.style.width = '0%';
+    if(status) status.textContent = 'Iniciando download...';
+    if(banner) banner.classList.remove('show');
+
+    try{
+      const result = await callApi('install_local_model_to_path', 'm2m100_418m_int8', modelPath);
+      if(result && result.installed){
+        if(status) status.textContent = 'Download concluído.';
+        if(progress) progress.style.width = '100%';
+        if(banner){
+          banner.textContent = 'Modelo instalado com sucesso!';
+          banner.classList.add('show');
+          banner.style.background = 'var(--success-soft)';
+          banner.style.color = 'var(--success)';
+        }
+        loadAILocalConfig();
+      }
+    } catch(e){
+      if(status) status.textContent = 'Erro no download.';
+      if(banner){
+        banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+        banner.classList.add('show');
+      }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Baixar modelo'; }
+    }
+  }
+
+  async function updateLocalModel(){
+    const modelPath = document.getElementById('aiLocalModelPathInput').value;
+    if(!modelPath){
+      const banner = document.getElementById('aiLocalActionBanner');
+      if(banner){ banner.textContent = 'Escolha uma pasta de destino primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+    await installLocalModel();
+  }
+
+  async function removeLocalModelFromUI(){
+    const modelPath = document.getElementById('aiLocalModelPathInput').value;
+    if(!confirm('Remover o modelo instalado em ' + modelPath + '? Os arquivos serão excluídos.')) return;
+
+    const banner = document.getElementById('aiLocalActionBanner');
+    if(banner) banner.classList.remove('show');
+
+    try{
+      const result = await callApi('remove_local_model', 'm2m100_418m_int8');
+      if(result && result.removed){
+        await callApi('set_local_model_path', '');
+        if(banner){ banner.textContent = 'Modelo removido.'; banner.classList.add('show'); }
+        loadAILocalConfig();
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    }
   }
 
   // ===========================================================
