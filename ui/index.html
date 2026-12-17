@@ -1368,7 +1368,10 @@
     if(id==='abrir') renderRecentes();
     if(id==='listar') renderProjects();
     if(id==='idiomas') renderLangs();
-    if(id==='providers') loadAndRenderProviders();
+    if(id==='providers'){
+      loadAndRenderProviders();
+      loadAndRenderEngines();
+    }
     window.scrollTo({top:0,behavior:'smooth'});
   }
 
@@ -1594,6 +1597,292 @@
     const banner = document.getElementById('providersBanner');
     banner.classList.add('show');
     setTimeout(()=>banner.classList.remove('show'), 2200);
+  }
+
+  // ---------- MOTORES DE TRADUÇÃO ----------
+
+  async function loadAndRenderEngines(){
+    const data = await callApi('get_translation_engines');
+    if(!data) return;
+    state.enginesData = data;
+    renderEngines();
+  }
+
+  function renderEngines(){
+    const data = state.enginesData;
+    if(!data) return;
+
+    // Destaca o engine ativo
+    ['btnEngineGoogle','btnEngineLocal','btnEngineApi'].forEach(id=>{
+      const btn = document.getElementById(id);
+      if(btn){
+        const eid = id.replace('btnEngine','');
+        btn.classList.toggle('primary', data.active_engine === eid);
+        btn.classList.toggle('bg-active', data.active_engine === eid);
+      }
+    });
+
+    // Mostra/esconde seções específicas de cada engine
+    const localSec = document.getElementById('engineLocalSection');
+    const apiSec = document.getElementById('engineApiSection');
+    if(localSec) localSec.style.display = data.active_engine === 'local' ? '' : 'none';
+    if(apiSec) apiSec.style.display = data.active_engine === 'api' ? '' : 'none';
+
+    // Status do engine ativo
+    const active = data.engines.find(e => e.id === data.active_engine);
+    const statusEl = document.getElementById('engineStatus');
+    if(statusEl && active){
+      const readyText = active.is_ready ? tr('engine_status_ready') : tr('engine_status_not_ready');
+      statusEl.textContent = `${active.label}: ${readyText}`;
+    }
+
+    // Atualiza a lista de provedores do Google (backend existente)
+    if(data.engines){
+      // O provedor Google segue sendo renderizado pelo renderProviders() existente
+    }
+
+    // Carrega modelos locais se o engine ativo for local
+    if(data.active_engine === 'local'){
+      loadLocalModels();
+    }
+  }
+
+  function selectEngine(engineId){
+    if(!state.enginesData) return;
+    state.enginesData.active_engine = engineId;
+    renderEngines();
+  }
+
+  async function saveEngineAndProviders(){
+    // Salva a escolha de engine + configurações do engine ativo
+    const active = state.enginesData.active_engine;
+
+    let engineSettings = {};
+    if(active === 'local'){
+      engineSettings = {
+        model_id: document.getElementById('localModelSelect')?.value || 'm2m100_418m_int8',
+        device: document.getElementById('localDeviceGpu')?.checked ? 'cuda' : 'cpu',
+        compute_type: 'int8',
+        batch_size: parseInt(document.getElementById('localBatchSize')?.value || '8'),
+        source_language: document.getElementById('localSourceLang')?.value || 'auto',
+        target_language: document.getElementById('localTargetLang')?.value || 'pt',
+      };
+    } else if(active === 'api'){
+      engineSettings = {
+        provider: document.getElementById('apiProviderSelect')?.value || 'openai',
+        model: document.getElementById('apiModelInput')?.value || 'gpt-3.5-turbo',
+        base_url: document.getElementById('apiBaseUrlInput')?.value || '',
+        instructions: document.getElementById('apiInstructionsInput')?.value || '',
+        source_language: document.getElementById('apiSourceLang')?.value || 'auto',
+        target_language: document.getElementById('apiTargetLang')?.value || 'pt',
+      };
+    }
+
+    const result = await callApi(
+      'save_translation_engine',
+      active,
+      engineSettings
+    );
+    if(result === null) return;
+
+    // Também salva os provedores do Google (fallback etc.)
+    const provData = state.providersData;
+    if(provData){
+      await callApi(
+        'save_translation_providers',
+        provData.active_provider,
+        provData.provider_settings,
+        provData.fallback_enabled,
+        provData.fallback_order
+      );
+    }
+
+    const banner = document.getElementById('providersBanner');
+    if(banner){
+      banner.classList.add('show');
+      setTimeout(()=>banner.classList.remove('show'), 2200);
+    }
+    loadAndRenderEngines();
+  }
+
+  // Sobrescreve saveProviders para também salvar o engine
+  async function saveProviders(){
+    await saveEngineAndProviders();
+  }
+
+  async function loadLocalModels(){
+    const data = await callApi('get_local_models');
+    if(!data) return;
+    state.localModels = data.models;
+    renderLocalModels();
+  }
+
+  function renderLocalModels(){
+    const wrap = document.getElementById('localModelsItems');
+    if(!wrap || !state.localModels) return;
+
+    const installed = state.localModels.filter(m => m.installed);
+    if(installed.length === 0){
+      wrap.innerHTML = '<p style="color:var(--text-faint);">Nenhum modelo instalado.</p>';
+      return;
+    }
+    wrap.innerHTML = installed.map(m => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border-soft);">
+        <span>${m.name} (${m.languages.join(', ')})</span>
+        <span style="font-family:'JetBrains Mono',monospace;">${m.size_mb.toFixed(0)} MB · ${m.license}</span>
+      </div>
+    `).join('');
+  }
+
+  async function installLocalModel(){
+    const select = document.getElementById('localModelSelect');
+    const modelId = select ? select.value : 'm2m100_418m_int8';
+    const btn = document.getElementById('btnInstallLocal');
+    const banner = document.getElementById('localActionBanner');
+    const status = document.getElementById('localEngineStatus');
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Instalando...'; }
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('install_local_model', modelId);
+      if(result && result.installed){
+        if(status) status.textContent = tr('engine_status_ready');
+        if(banner){ banner.textContent = 'Modelo instalado com sucesso!'; banner.classList.add('show'); banner.classList.remove('danger'); banner.style.background = 'var(--success-soft)'; banner.style.color = 'var(--success-soft-ink, var(--success))'; }
+        loadLocalModels();
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = tr('local_install'); }
+    }
+  }
+
+  async function removeLocalModel(){
+    const select = document.getElementById('localModelSelect');
+    const modelId = select ? select.value : 'm2m100_418m_int8';
+    if(!confirm('Remover o modelo ' + modelId + '?')) return;
+
+    const btn = document.getElementById('btnRemoveLocal');
+    const banner = document.getElementById('localActionBanner');
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Removendo...'; }
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('remove_local_model', modelId);
+      if(result && result.removed){
+        if(banner){ banner.textContent = 'Modelo removido.'; banner.classList.add('show'); }
+        loadLocalModels();
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = tr('local_remove'); }
+    }
+  }
+
+  async function testLocalEngine(){
+    const btn = document.getElementById('btnTestLocal');
+    const status = document.getElementById('localEngineStatus');
+    const banner = document.getElementById('localActionBanner');
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Testando...'; }
+    if(status) status.textContent = 'Testando...';
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('engine_status', 'local');
+      if(result && result.ok){
+        const st = result.data;
+        if(status) status.textContent = st.is_ready ? tr('engine_status_ready') : tr('engine_status_not_ready');
+        if(banner){
+          banner.textContent = st.is_ready ? 'Motor local pronto.' : 'Motor local não configurado. Instale um modelo primeiro.';
+          banner.classList.add('show');
+        }
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = tr('local_test'); }
+    }
+  }
+
+  async function saveApiKey(){
+    const provider = document.getElementById('apiProviderSelect')?.value || 'openai';
+    const apiKey = document.getElementById('apiKeyInput')?.value || '';
+    const banner = document.getElementById('apiActionBanner');
+    const status = document.getElementById('apiEngineStatus');
+
+    if(!apiKey){
+      if(banner){ banner.textContent = 'Informe a chave de API.'; banner.classList.add('show'); }
+      return;
+    }
+
+    const btn = document.getElementById('btnSaveApiKey');
+    if(btn){ btn.disabled = true; btn.textContent = 'Salvando...'; }
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('save_api_key', provider, apiKey);
+      if(result && result.saved){
+        document.getElementById('apiKeyInput').value = '';
+        if(status) status.textContent = tr('engine_status_ready');
+        if(banner){ banner.textContent = 'Chave salva com segurança (' + result.backend + ').'; banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = tr('api_save_key'); }
+    }
+  }
+
+  async function testApiConnection(){
+    const provider = document.getElementById('apiProviderSelect')?.value || 'openai';
+    const model = document.getElementById('apiModelInput')?.value || 'gpt-3.5-turbo';
+    const baseUrl = document.getElementById('apiBaseUrlInput')?.value || '';
+    const banner = document.getElementById('apiActionBanner');
+    const status = document.getElementById('apiEngineStatus');
+
+    const btn = document.getElementById('btnTestApi');
+    if(btn){ btn.disabled = true; btn.textContent = 'Testando...'; }
+    if(status) status.textContent = 'Testando...';
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('test_api_connection', provider, model, baseUrl);
+      if(result && result.ok){
+        if(status) status.textContent = tr('engine_status_ready');
+        if(banner){ banner.textContent = 'Conexão OK.'; banner.classList.add('show'); }
+      } else {
+        if(status) status.textContent = tr('engine_status_error');
+        if(banner){ banner.textContent = 'Falha: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(status) status.textContent = tr('engine_status_error');
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = tr('api_test'); }
+    }
+  }
+
+  async function clearApiKey(){
+    const provider = document.getElementById('apiProviderSelect')?.value || 'openai';
+    if(!confirm('Remover a chave de API do provedor ' + provider + '?')) return;
+
+    const banner = document.getElementById('apiActionBanner');
+    const status = document.getElementById('apiEngineStatus');
+    if(banner){ banner.classList.remove('show'); }
+
+    try{
+      const result = await callApi('clear_api_key', provider);
+      if(result && result.cleared){
+        if(status) status.textContent = tr('engine_status_not_ready');
+        if(banner){ banner.textContent = 'Chave removida.'; banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(banner){ banner.textContent = 'Erro: ' + e.message; banner.classList.add('show'); }
+    }
   }
 
   // ---------- CONFIGURAÇÕES ----------
