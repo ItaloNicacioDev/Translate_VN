@@ -90,6 +90,10 @@ def main():
     attach_gui_log_handler(lambda: window)
     api.set_window_getter(lambda: window)
 
+    # Armazena o HTML local para permitir recarga depois de navegar
+    # para o site oficial do Hugging Face.
+    api.set_huggingface_html(html_content)
+
     # Checa por atualizacoes em segundo plano pouco depois de abrir
     threading.Timer(2.0, api.start_background_update_check).start()
 
