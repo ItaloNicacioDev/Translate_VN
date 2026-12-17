@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import concurrent.futures
+from typing import Optional, Dict, List, Any
 
 # ===========================================================
 # core/tool_manager.py e engine/renpy/extractor.py (existentes,
@@ -1186,6 +1187,53 @@ class Api:
             return {"ok": ok, "error": error}
 
         return self._wrap(_test, lock=False)
+
+    # ===================================================
+    # Provedores de tradução (compatibilidade com UI antiga)
+    # ===================================================
+    def get_translation_providers(self):
+        """
+        Retorna dados de provedores para a tela de Provedores de Tradução.
+
+        Como a nova arquitetura oferece apenas IA Local e Groq API,
+        a lista de provedores tradicionais está vazia. A UI pode
+        usar get_translation_engines() para obter os motores disponíveis.
+        """
+        def _get():
+            config = self.project_manager.config
+            return {
+                "providers": [],
+                "active_provider": None,
+                "provider_settings": {},
+                "fallback_enabled": False,
+                "fallback_order": [],
+            }
+
+        return self._wrap(_get)
+
+    def save_translation_providers(
+        self,
+        active_provider: str,
+        provider_settings: dict,
+        fallback_enabled: bool,
+        fallback_order: list,
+    ):
+        """
+        Salva preferências de provedores de tradução.
+        Mantido para compatibilidade com a UI antiga; não altera
+        o comportamento dos motores IA Local e Groq API.
+        """
+        def _save():
+            config = self.project_manager.config
+            config.update({
+                "translation_provider": active_provider,
+                "translation_provider_settings": provider_settings,
+                "translation_fallback_enabled": bool(fallback_enabled),
+                "translation_fallback_order": fallback_order,
+            })
+            return {"applied": True}
+
+        return self._wrap(_save, lock=False)
 
     # ===================================================
     # Engine de tradução ativo (Local / Groq)
