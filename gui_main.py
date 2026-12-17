@@ -87,7 +87,7 @@ def main():
     # instancia da janela, que so' existe depois do create_window
     # acima -- por isso get_window e' uma funcao (lazy), nao a
     # janela direto.
-    attach_gui_log_handler(lambda: window)
+    attach_gui_log_handler(lambda: window, api)
     api.set_window_getter(lambda: window)
 
     # Armazena o HTML local para permitir recarga depois de navegar
