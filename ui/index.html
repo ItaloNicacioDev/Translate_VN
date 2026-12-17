@@ -723,12 +723,14 @@
       </div>
       <p class="field-hint">Configure a API Key da Groq para tradução online. A chave é armazenada com segurança (DPAPI/keyring), nunca em texto puro.</p>
 
+      <!-- Cartão principal de configuração -->
       <div class="settings-card" style="margin-bottom:16px;">
         <div style="margin-bottom:12px;">
           <p class="field-label">Modelo</p>
           <select id="groqModelSelect" class="field-input" style="max-width:300px;">
             <option value="">Carregando modelos...</option>
           </select>
+          <span id="groqModelCount" style="font-size:11px;color:var(--text-faint);"></span>
         </div>
 
         <div style="margin-bottom:12px;">
@@ -738,8 +740,16 @@
 
         <div style="margin-bottom:12px;">
           <p class="field-label">Chave de API</p>
-          <input type="password" id="groqApiKeyInput" class="field-input" placeholder="••••••••••••••••">
+          <input type="password" id="groqApiKeyInput" class="field-input" placeholder="Cole sua chave da Groq aqui (gsk_...)" oninput="onGroqApiKeyInput()">
           <span style="font-size:11px;color:var(--text-faint);">Armazenada com segurança no cofre do Windows.</span>
+        </div>
+
+        <!-- Indicador de estado da credencial -->
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Estado da credencial</p>
+          <div id="groqCredentialStatus" style="font-size:11px;color:var(--text-muted);">
+            Verificando credencial...
+          </div>
         </div>
 
         <div style="margin-bottom:12px;">
@@ -776,14 +786,6 @@
           </select>
         </div>
 
-        <!-- Indicador de estado da credencial -->
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Estado da credencial</p>
-          <div id="groqCredentialStatus" style="font-size:11px;color:var(--text-muted);">
-            Verificando credencial...
-          </div>
-        </div>
-
         <div class="cta-row" style="gap:8px;">
           <button class="btn" onclick="saveGroqApiKey()" id="btnSaveGroqKey">Salvar chave de API</button>
           <button class="btn" onclick="testGroqConnection()" id="btnTestGroq">Testar conexão</button>
@@ -793,14 +795,17 @@
         </div>
         <div id="groqActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
         <p id="groqEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
-        <div id="groqModelsList" style="margin-top:12px;font-size:12px;color:var(--text-muted);"></div>
+
+        <!-- Lista de modelos disponíveis -->
+        <div style="margin-top:12px;">
+          <p class="field-label">Modelos disponíveis na Groq</p>
+          <div id="groqModelsList" style="font-size:12px;color:var(--text-muted);max-height:200px;overflow-y:auto;border:1px solid var(--border-soft);padding:8px;border-radius:4px;background:var(--bg-input);">
+            <div style="color:var(--text-faint);">Carregue sua chave de API para ver os modelos disponíveis.</div>
+          </div>
+        </div>
       </div>
     </div>
-  </section>
-
-
-
-  <!-- ============================================= -->
+  </section><!-- ============================================= -->
   <!-- INTELIGÊNCIA ARTIFICIAL LOCAL (Offline)       -->
   <!-- ============================================= -->
   <section class="screen" id="screen-ai-local">
@@ -2993,23 +2998,31 @@
 
     try{
       const credResult = await callApi('get_groq_credential_status');
-      if(credResult && credResult.stored){
-        if(credStatus){
-          credStatus.textContent = 'Chave salva no cofre (' + credResult.backend + ').';
-          credStatus.style.color = 'var(--success)';
-        }
-        if(status){
-          status.textContent = 'Groq API: chave configurada.';
-          status.style.color = 'var(--success)';
+      if(credResult && credResult.ok){
+        const data = credResult.data || credResult;
+        if(data.stored){
+          if(credStatus){
+            credStatus.textContent = 'Chave salva no cofre (' + data.backend + ').';
+            credStatus.style.color = 'var(--success)';
+          }
+          if(status){
+            status.textContent = 'Groq API: chave configurada.';
+            status.style.color = 'var(--success)';
+          }
+        } else {
+          if(credStatus){
+            credStatus.textContent = 'Nenhuma chave configurada.';
+            credStatus.style.color = 'var(--text-faint)';
+          }
+          if(status){
+            status.textContent = 'Groq API: não configurada.';
+            status.style.color = 'var(--text-faint)';
+          }
         }
       } else {
         if(credStatus){
-          credStatus.textContent = 'Nenhuma chave configurada.';
-          credStatus.style.color = 'var(--text-faint)';
-        }
-        if(status){
-          status.textContent = 'Groq API: não configurada.';
-          status.style.color = 'var(--text-faint)';
+          credStatus.textContent = 'Erro ao verificar credencial.';
+          credStatus.style.color = 'var(--danger)';
         }
       }
     } catch(e){
@@ -3024,12 +3037,60 @@
       modelSelect.innerHTML = '<option value="">Carregando modelos...</option>';
       const modelsResult = await callApi('get_groq_models');
       if(modelsResult && modelsResult.ok && modelsResult.models){
-        modelSelect.innerHTML = '<option value="">Selecionar modelo</option>' +
-          modelsResult.models.map(m => `<option value="${m}">${m}</option>`).join('');
+        renderGroqModels(modelsResult.models, modelSelect);
       } else {
         modelSelect.innerHTML = '<option value="">Erro ao carregar modelos</option>';
       }
     }
+  }
+
+  // Renderizar modelos da Groq com classificação (gratuitos primeiro)
+  function renderGroqModels(models, selectEl){
+    if(!models || models.length === 0){
+      selectEl.innerHTML = '<option value="">Nenhum modelo disponível</option>';
+      return;
+    }
+
+    // Separar gratuitos e pagos
+    const free = models.filter(m => m.free_tier === true);
+    const unknown = models.filter(m => m.free_tier === null);
+    const paid = models.filter(m => m.free_tier === false);
+
+    let html = '<option value="">Selecionar modelo</option>';
+
+    if(free.length > 0){
+      html += '<option disabled>--- Gratuitos (plano Free) ---</option>';
+      free.forEach(m => {
+        html += '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.id) + ' (gratuito)</option>';
+      });
+    }
+
+    if(unknown.length > 0){
+      html += '<option disabled>--- Outros modelos ---</option>';
+      unknown.forEach(m => {
+        html += '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.id) + '</option>';
+      });
+    }
+
+    if(paid.length > 0){
+      html += '<option disabled>--- Plano pago ---</option>';
+      paid.forEach(m => {
+        html += '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.id) + ' (pago)</option>';
+      });
+    }
+
+    selectEl.innerHTML = html;
+    document.getElementById('groqModelCount').textContent = '(' + models.length + ' modelo(s) disponível(is))';
+  }
+
+  function escapeHtml(text){
+    if(!text) return '';
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 
   async function saveGroqApiKey(){
@@ -3048,16 +3109,18 @@
 
     try{
       const result = await callApi('save_groq_api_key', apiKey);
-      if(result && result.saved){
+      if(result && result.ok){
         document.getElementById('groqApiKeyInput').value = '';
         if(status) status.textContent = 'Groq API: chave salva com segurança.';
         if(banner){
-          banner.textContent = 'Chave da Groq salva com segurança (' + result.backend + ').';
+          banner.textContent = 'Chave da Groq salva com segurança (' + (result.data && result.data.backend ? result.data.backend : '') + ').';
           banner.classList.add('show');
           banner.style.background = 'var(--success-soft)';
           banner.style.color = 'var(--success)';
         }
         loadGroqConfig();
+      } else {
+        if(banner){ banner.textContent = 'Erro: ' + (result && result.data && result.data.error ? result.data.error : 'desconhecido'); banner.classList.add('show'); }
       }
     } catch(e){
       if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
@@ -3073,7 +3136,7 @@
 
     try{
       const result = await callApi('clear_groq_api_key');
-      if(result && result.cleared){
+      if(result && result.ok){
         if(status) status.textContent = 'Groq API: chave removida.';
         if(banner){ banner.textContent = 'Chave da Groq removida.'; banner.classList.add('show'); }
         loadGroqConfig();
@@ -3094,11 +3157,17 @@
     try{
       const result = await callApi('test_groq_connection');
       if(result && result.ok){
-        if(status) status.textContent = 'Groq API: conexão OK.';
-        if(banner){ banner.textContent = 'Conexão com a Groq funcionando.'; banner.classList.add('show'); banner.style.background = 'var(--success-soft)'; banner.style.color = 'var(--success)'; }
+        const data = result.data || result;
+        if(data.ok){
+          if(status) status.textContent = 'Groq API: conexão OK.';
+          if(banner){ banner.textContent = 'Conexão com a Groq funcionando.'; banner.classList.add('show'); banner.style.background = 'var(--success-soft)'; banner.style.color = 'var(--success)'; }
+        } else {
+          if(status) status.textContent = 'Groq API: erro de conexão.';
+          if(banner){ banner.textContent = 'Falha: ' + (data.error ? data.error : 'desconhecido'); banner.classList.add('show'); }
+        }
       } else {
-        if(status) status.textContent = 'Groq API: erro de conexão.';
-        if(banner){ banner.textContent = 'Falha: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+        if(status) status.textContent = 'Groq API: erro.';
+        if(banner){ banner.textContent = 'Erro: ' + (result && result.data && result.data.error ? result.data.error : 'desconhecido'); banner.classList.add('show'); }
       }
     } catch(e){
       if(status) status.textContent = 'Groq API: erro.';
@@ -3110,7 +3179,7 @@
 
   async function openGroqConsole(){
     const result = await callApi('open_groq_console');
-    if(result && result.opened){
+    if(result && result.ok){
       const banner = document.getElementById('groqActionBanner');
       if(banner){
         banner.textContent = 'Abrindo console da Groq no navegador...';
@@ -3132,16 +3201,22 @@
 
     try{
       const result = await callApi('get_groq_models');
-      if(result && result.ok && result.models){
-        const models = result.models;
+      if(result && result.ok && result.data){
+        const models = result.data;
         if(list){
+          renderGroqModels(models, document.getElementById('groqModelSelect'));
           list.innerHTML = '<strong>Modelos disponíveis (' + models.length + '):</strong><br>' +
-            models.map(m => '<span style="margin-right:12px;">' + m + '</span>').join('');
+            models.map(m => {
+              const freeBadge = m.free_tier === true ? '<span style="color:var(--success);">[Grátis]</span>' : 
+                               m.free_tier === false ? '<span style="color:var(--danger);">[Pago]</span>' : 
+                               '<span style="color:var(--text-faint);">[?]</span>';
+              return '<span style="margin-right:12px;">' + escapeHtml(m.id) + ' ' + freeBadge + '</span>';
+            }).join('');
         }
         if(banner){ banner.textContent = models.length + ' modelo(s) disponível(is) na Groq.'; banner.classList.add('show'); }
       } else {
         if(list) list.innerHTML = 'Erro ao carregar modelos.';
-        if(banner){ banner.textContent = 'Erro: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+        if(banner){ banner.textContent = 'Erro: ' + (result && result.data && result.data.error ? result.data.error : 'desconhecido'); banner.classList.add('show'); }
       }
     } catch(e){
       if(list) list.innerHTML = 'Erro ao carregar modelos.';
@@ -3149,6 +3224,211 @@
     } finally {
       if(btn){ btn.disabled = false; btn.textContent = 'Atualizar lista de modelos'; }
     }
+  }
+
+  // Debounce para validação automática ao colar/digitar chave
+  let groqDebounceTimer = null;
+  let groqDebounceCounter = 0;
+
+  async function onGroqApiKeyInput(){
+    const input = document.getElementById('groqApiKeyInput');
+    const apiKey = input.value.trim();
+    const status = document.getElementById('groqEngineStatus');
+    const banner = document.getElementById('groqActionBanner');
+
+    // Limpar timer anterior
+    if(groqDebounceTimer){
+      clearTimeout(groqDebounceTimer);
+    }
+    groqDebounceCounter++;
+
+    if(!apiKey){
+      if(status) status.textContent = 'Groq API: não configurada.';
+      if(banner) banner.classList.remove('show');
+      document.getElementById('groqModelSelect').innerHTML = '<option value="">Insira uma chave de API</option>';
+      return;
+    }
+
+    // Mostrar que está verificando
+    if(status) status.textContent = 'Verificando chave...';
+    if(banner) banner.classList.remove('show');
+
+    // Debounce de 800ms
+    groqDebounceTimer = setTimeout(async () => {
+      const myCounter = ++groqDebounceCounter;
+      try{
+        const result = await callApi('validate_and_fetch_groq_models', apiKey);
+        // Verificar se esta ainda é a requisição mais recente
+        if(myCounter !== groqDebounceCounter) return;
+
+        const data = result.data || result;
+        if(data.ok && data.authenticated){
+          if(status) status.textContent = 'Chave válida - modelo autenticado.';
+          if(banner){
+            banner.textContent = 'Chave válida e autenticada na Groq.';
+            banner.classList.add('show');
+            banner.style.background = 'var(--success-soft)';
+            banner.style.color = 'var(--success)';
+          }
+          // Carregar modelos automaticamente
+          const modelSelect = document.getElementById('groqModelSelect');
+          if(modelSelect && data.models){
+            renderGroqModels(data.models, modelSelect);
+          }
+        } else {
+          if(status) status.textContent = 'Chave inválida ou erro de autenticação.';
+          if(banner){
+            banner.textContent = 'Falha: ' + (data.error ? data.error : 'desconhecido');
+            banner.classList.add('show');
+            banner.style.background = 'var(--danger-soft)';
+            banner.style.color = 'var(--danger)';
+          }
+          document.getElementById('groqModelSelect').innerHTML = '<option value="">Chave inválida</option>';
+        }
+      } catch(e){
+        if(myCounter !== groqDebounceCounter) return;
+        if(status) status.textContent = 'Erro ao validar chave.';
+        if(banner){
+          banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e));
+          banner.classList.add('show');
+        }
+      }
+    }, 800);
+  }
+
+  async function filterHFModels(filter){
+    const searchInput = document.getElementById('hfSearchInput');
+    if(filter === 'all'){
+      searchInput.value = '';
+    }
+    await searchHFModels();
+  }
+
+  function selectHFModel(modelId){
+    selectedHFModel = modelId;
+    const detailsWrap = document.getElementById('hfModelDetails');
+    const compatWrap = document.getElementById('hfModelCompat');
+    const card = document.getElementById('hfModelDetailsCard');
+    const installBtn = document.getElementById('btnInstallHFModel');
+    const viewBtn = document.getElementById('btnViewHFPage');
+    const banner = document.getElementById('hfModelBanner');
+
+    if(banner) banner.classList.remove('show');
+
+    if(detailsWrap){
+      detailsWrap.innerHTML = '<strong>Modelo:</strong> ' + modelId + '<br>' +
+        '<strong>Repositório:</strong> https://huggingface.co/' + modelId;
+    }
+    if(compatWrap){
+      compatWrap.innerHTML = '<span style="color:var(--text-muted);">Verificando compatibilidade...</span>';
+    }
+    if(card) card.style.display = '';
+    if(installBtn){ installBtn.disabled = true; installBtn.textContent = 'Verificando...'; }
+    if(viewBtn){ viewBtn.disabled = false; }
+
+    // Chamar classificação de compatibilidade
+    callApi('classify_hf_model_compatibility', modelId).then(result => {
+      if(result && result.ok){
+        const comp = result.data;
+        let color = 'var(--text-muted)';
+        let text = comp.compatibility_reason || 'Compatibilidade não verificada';
+        if(comp.compatibility === 'tested'){ color = 'var(--success)'; text = 'Compatível e validado'; }
+        else if(comp.compatibility === 'untested'){ color = 'var(--text-muted)'; text = 'Compatível, não testado'; }
+        else if(comp.compatibility === 'incompatible'){ color = 'var(--danger)'; text = 'Incompatível: ' + (comp.compatibility_reason || ''); }
+        else if(comp.compatibility === 'no_adapter'){ color = 'var(--warning)'; text = 'Sem adaptador: ' + (comp.compatibility_reason || ''); }
+        compatWrap.innerHTML = '<span style="color:' + color + ';">' + text + '</span>';
+      }
+    });
+    if(installBtn){ installBtn.disabled = false; installBtn.textContent = 'Instalar modelo'; }
+  }
+
+  async function installSelectedHFModel(){
+    if(!selectedHFModel){
+      const banner = document.getElementById('hfModelBanner');
+      if(banner){ banner.textContent = 'Selecione um modelo primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+
+    const modelPath = document.getElementById('hfModelPathInput').value;
+    if(!modelPath){
+      const banner = document.getElementById('hfModelBanner');
+      if(banner){ banner.textContent = 'Escolha uma pasta de destino primeiro.'; banner.classList.add('show'); }
+      return;
+    }
+
+    const btn = document.getElementById('btnInstallHFModel');
+    const cancelBtn = document.getElementById('btnCancelHFInstall');
+    const progress = document.getElementById('hfDownloadProgress');
+    const status = document.getElementById('hfDownloadStatus');
+    const banner = document.getElementById('hfModelBanner');
+
+    if(btn){ btn.disabled = true; btn.textContent = 'Baixando...'; }
+    if(cancelBtn){ cancelBtn.disabled = false; cancelBtn.style.display = 'inline-block'; }
+    if(progress) progress.style.width = '0%';
+    if(status) status.textContent = 'Iniciando download...';
+    if(banner) banner.classList.remove('show');
+
+    try{
+      const result = await callApi('install_hf_model', selectedHFModel, modelPath);
+      if(result && result.ok){
+        if(status) status.textContent = 'Instalação concluída.';
+        if(progress) progress.style.width = '100%';
+        if(banner){
+          let msg = 'Modelo instalado com sucesso!';
+          if(result.commit_hash){
+            msg += ' (revisão: ' + result.commit_hash.substring(0, 12) + ')';
+          }
+          banner.textContent = msg;
+          banner.classList.add('show');
+          banner.style.background = 'var(--success-soft)';
+          banner.style.color = 'var(--success)';
+        }
+        loadAILocalConfig();
+      } else {
+        if(status) status.textContent = 'Erro na instalação.';
+        if(banner){ banner.textContent = 'Erro: ' + (result && result.error ? result.error : 'desconhecido'); banner.classList.add('show'); }
+      }
+    } catch(e){
+      if(status) status.textContent = 'Erro na instalação.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = false; btn.textContent = 'Instalar modelo'; }
+      if(cancelBtn){ cancelBtn.disabled = true; cancelBtn.style.display = 'none'; }
+    }
+  }
+
+  async function cancelHFInstall(){
+    if(!selectedHFModel) return;
+    const btn = document.getElementById('btnCancelHFInstall');
+    const status = document.getElementById('hfDownloadStatus');
+    const banner = document.getElementById('hfModelBanner');
+    if(btn){ btn.disabled = true; btn.textContent = 'Cancelando...'; }
+    if(status) status.textContent = 'Cancelando instalação...';
+
+    try{
+      const result = await callApi('cancel_model_installation', selectedHFModel);
+      if(result && result.ok){
+        if(status) status.textContent = 'Instalação cancelada.';
+        if(banner){
+          banner.textContent = 'Instalação cancelada pelo usuário.';
+          banner.classList.add('show');
+          banner.style.background = 'var(--warning-soft)';
+          banner.style.color = 'var(--warning)';
+        }
+      }
+    } catch(e){
+      if(status) status.textContent = 'Erro ao cancelar.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = true; btn.textContent = 'Cancelar'; btn.style.display = 'none'; }
+      const installBtn = document.getElementById('btnInstallHFModel');
+      if(installBtn){ installBtn.disabled = false; installBtn.textContent = 'Instalar modelo'; }
+    }
+  }
+
+  function viewHFModelPage(){
+    if(!selectedHFModel) return;
+    window.open('https://huggingface.co/' + selectedHFModel, '_blank');
   }
 
   // ===========================================================
