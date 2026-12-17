@@ -93,6 +93,15 @@ from core.plugin_manager import PluginManager
 from core.updater import Updater
 from core.version import APP_VERSION
 
+# ===========================================================
+# Novos motores de IA (local e por API)
+# ===========================================================
+from core.translation_interface import TranslationEngine
+from core.ai_local import LocalAIEngine, PRIORITY_PAIRS
+from core.ai_api import APIAIEngine
+from core.ai_model_manager import AIModelManager
+from core.credential_manager import credential_manager
+
 
 # ===========================================================
 # Handler de logging que empurra cada linha logada (pelo
