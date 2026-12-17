@@ -10,9 +10,9 @@ placeholders únicos. Depois da tradução, os placeholders são restaurados
 para os valores originais, garantindo integridade total dos arquivos .rpy.
 
 Elementos preservados:
-  - aspas escapadas (\\")
-  - quebras de linha escapadas (\\n)
-  - barras invertidas escapadas (\\\\)
+  - aspas escapadas (\")
+  - quebras de linha escapadas (\n)
+  - barras invertidas escapadas (\\)
   - tags Ren'Py: {b}, {/b}, {size=+2}, {color=#ffffff}...
   - interpolação Ren'Py: [player_name], [item_count]...
   - variáveis e placeholders: $ variável
@@ -26,15 +26,16 @@ import re
 from typing import List, Tuple
 
 
-# Ordem importa: aspas escapadas primeiro, depois \\n, \\\\,
+# Ordem importa: aspas escapadas primeiro, depois \n, \\,
 # depois tags {..} e interpolações [..].
 # Cada alternativa captura um trecho inteiro a ser preservado.
 _PROTECTED_PATTERN = re.compile(
-    r'\\\\"'            # aspas escapadas: \"
-    r'|\\\\n'           # quebra de linha escapada: \n
-    r'|\\\\\\\\'         # barra invertida escapada: \\
-    r'|\\{[^{}]*\\}'     # tags Ren'Py: {b}, {/b}, {size=+2}, {color=#ffffff}...
-    r'|\\[[^\\[\\]]*\\]'   # interpolação Ren'Py: [player_name]
+    r'\\"'            # aspas escapadas: \"
+    r'|\\n'           # quebra de linha escapada: \n
+    r'|\\\\'           # barra invertida escapada: \\
+    r'|\{[^{}]*\}'     # tags Ren'Py: {b}, {/b}, {size=+2}, {color=#ffffff}...
+    r'|\[[^\]]*\]'     # interpolação Ren'Py: [player_name]
+    r'|\$ [A-Za-z_]\w*'  # variáveis Ren'Py: $ vida_atual, $ nome
 )
 
 # Placeholder feito só de letras/números, sem espaços ou pontuação,
