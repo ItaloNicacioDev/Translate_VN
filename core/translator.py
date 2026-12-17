@@ -429,6 +429,60 @@ class Translator(TranslationEngine):
             f"Idioma de destino alterado para {language}"
         )
 
+    # ===================================================
+    # Implementação da interface TranslationEngine
+    # ===================================================
+
+    def is_ready(self) -> bool:
+        """Google Tradutor está sempre pronto (não carrega modelo local)."""
+        return True
+
+    def load(self) -> bool:
+        """Não há modelo local para carregar no Google Tradutor."""
+        return True
+
+    def unload(self) -> bool:
+        """Não há modelo local para descarregar no Google Tradutor."""
+        return True
+
+    def test_connection(self) -> Tuple[bool, Optional[str]]:
+        """Tenta traduzir um texto curto para validar conectividade."""
+        try:
+            _, ok = self.translate("Hello")
+            if ok:
+                return True, None
+            return False, "Falha ao traduzir texto de teste."
+        except Exception as exc:
+            return False, str(exc)
+
+    def get_supported_languages(self) -> List[str]:
+        """Retorna idiomas suportados pelo Google Tradutor."""
+        return list(self.SUPPORTED_LANGUAGES)
+
+    def get_config(self) -> Dict[str, Any]:
+        return {
+            "provider": self.provider_id,
+            "source_language": self.source_language,
+            "target_language": self.target_language,
+            "fallback_enabled": self.fallback_enabled,
+            "fallback_order": list(self.fallback_order),
+            "provider_settings": dict(self.provider_settings),
+        }
+
+    def set_config(self, config: Dict[str, Any]) -> None:
+        provider = config.get("provider", self.provider_id)
+        if provider in self.PROVIDERS:
+            self.provider_id = provider
+        self.source_language = config.get("source_language", self.source_language)
+        self.target_language = config.get("target_language", self.target_language)
+        self.fallback_enabled = bool(config.get("fallback_enabled", self.fallback_enabled))
+        fallback_order = config.get("fallback_order")
+        if fallback_order:
+            self.set_fallback_order(fallback_order)
+        provider_settings = config.get("provider_settings")
+        if provider_settings:
+            self.provider_settings = dict(provider_settings)
+
     def translate(self, text: str) -> tuple[str, bool]:
         """Retorna (texto_traduzido, sucesso). Cria uma instância
         própria do provedor a cada chamada, porque isso é chamado
