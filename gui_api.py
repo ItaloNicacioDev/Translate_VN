@@ -1161,11 +1161,18 @@ class Api:
         return self._wrap(_get)
 
     def save_groq_api_key(self, api_key: str):
-        """Grava a API Key da Groq no cofre seguro."""
+        """Grava a API Key da Groq no cofre seguro e persiste o marcador."""
         def _save():
             ok = self.groq_api.save_api_key(api_key)
             if not ok:
                 raise RuntimeError("Falha ao gravar a chave da Groq no cofre seguro.")
+
+            # Persistir o marcador de chave armazenada no config.json
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            groq_cfg["api_key_stored"] = True
+            config.update({"groq_api": groq_cfg})
+
             return {"saved": True, "backend": credential_manager.storage_backend()}
 
         return self._wrap(_save, lock=False)
@@ -1176,13 +1183,65 @@ class Api:
             ok = self.groq_api.clear_api_key()
             if not ok:
                 raise RuntimeError("Falha ao remover a chave da Groq do cofre seguro.")
+
+            # Persistir o marcador de chave removida no config.json
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            groq_cfg["api_key_stored"] = False
+            config.update({"groq_api": groq_cfg})
+
             return {"cleared": True}
 
         return self._wrap(_clear, lock=False)
 
+    def get_groq_credential_status(self):
+        """
+        Retorna o estado da credencial da Groq no cofre seguro.
+
+        Retorna dict com:
+          - stored: bool, se a chave está no cofre
+          - backend: str, nome do backend de armazenamento
+          - can_read: bool, se a chave pode ser lida do cofre
+        """
+        def _get():
+            # Verificar se há marcador no config
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            stored_in_config = bool(groq_cfg.get("api_key_stored", False))
+
+            # Tentar ler a chave real do cofre
+            api_key = self.groq_api._get_api_key()
+            can_read = api_key is not None and len(api_key) > 0
+
+            # O estado real é: chave está no cofre E pode ser lida
+            stored = can_read
+
+            return {
+                "stored": stored,
+                "backend": credential_manager.storage_backend(),
+                "can_read": can_read,
+                "stored_in_config": stored_in_config,
+            }
+
+        return self._wrap(_get)
+
+    def open_groq_console(self):
+        """Abre o console da Groq no navegador padrão para criar uma API Key."""
+        def _open():
+            import webbrowser
+            webbrowser.open("https://console.groq.com/keys")
+            return {"opened": True, "url": "https://console.groq.com/keys"}
+
+        return self._wrap(_open, lock=False)
+
     def test_groq_connection(self):
         """Testa a conexão com a API Groq."""
         def _test():
+            # Verificar se há chave no cofre antes de tentar
+            api_key = self.groq_api._get_api_key()
+            if not api_key:
+                return {"ok": False, "error": "Nenhuma API Key da Groq configurada no cofre seguro."}
+
             ok, error = self.groq_api.test_connection()
             return {"ok": ok, "error": error}
 
