@@ -654,65 +654,97 @@
     <div class="subpage">
       <div class="subpage-head">
         <button class="back-btn" onclick="nav('providers')">&larr;</button>
-        <h2>Explorar Modelos (Hugging Face)</h2>
+        <h2>Explorar Modelos — Hugging Face</h2>
       </div>
-      <p class="field-hint">Busque modelos de tradução no Hugging Face Hub. Somente modelos compatíveis com CTranslate2 serão mostrados como instaláveis.</p>
+      <p class="field-hint">Catálogo de modelos de tradução do Hugging Face Hub. Busque, classifique compatibilidade e instale modelos para tradução offline com CTranslate2.</p>
 
-      <!-- Pesquisa -->
-      <div class="settings-card" style="margin-bottom:16px;">
+      <!-- Barra de busca e filtros -->
+      <div style="margin-bottom:12px; padding:12px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px;">
         <div style="margin-bottom:8px;">
-          <p class="field-label">Buscar modelo</p>
-          <div class="field-row">
-            <input type="text" id="hfSearchInput" class="field-input" placeholder="Ex: m2m100, nllb, t5..." style="flex:1;">
-            <button type="button" class="btn" onclick="searchHFModels()">Buscar</button>
-          </div>
+          <p class="field-label">Buscar modelos</p>
+          <input type="text" id="hfSearchInput" class="field-input" placeholder="Ex: M2M100, NLLB, Opus-MT, MarianMT..." onkeypress="if(event.key==='Enter') searchHFModels()">
         </div>
-        <div style="margin-bottom:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-small" onclick="filterHFModels('all')">Todos</button>
+          <button class="btn btn-small" onclick="filterHFModels('c2')">Compatíveis CTranslate2</button>
+          <button class="btn btn-small" onclick="filterHFModels('translation')">Tradução</button>
+        </div>
+        <div style="margin-top:8px;">
           <p class="field-label">Filtros rápidos</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-small" onclick="filterHFModels('translation')">Tradução</button>
-            <button class="btn btn-small" onclick="filterHFModels('all')">Todos</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-small" id="hfFilterArch">Arquitetura</button>
+            <button class="btn btn-small" id="hfFilterSize">Tamanho</button>
+            <button class="btn btn-small" id="hfFilterLicense">Licença</button>
           </div>
         </div>
       </div>
 
-      <!-- Resultados -->
-      <div class="settings-card" style="margin-bottom:16px;">
-        <div style="margin-bottom:8px;">
-          <p class="field-label">Resultados</p>
-          <div id="hfResultsList" style="font-size:12px;color:var(--text-muted);"></div>
-        </div>
-        <div id="hfSearchStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></div>
+      <!-- Contador e estado -->
+      <div id="hfCatalogState" style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">
+        Carregando catálogo...
       </div>
 
-      <!-- Detalhes do modelo selecionado -->
-      <div class="settings-card" style="margin-bottom:16px;" id="hfModelDetailsCard" style="display:none;">
-        <div style="margin-bottom:8px;">
-          <p class="field-label">Detalhes do modelo</p>
-          <div id="hfModelDetails" style="font-size:12px;color:var(--text-muted);"></div>
+      <!-- Grid de cards de modelos -->
+      <div id="hfModelsGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:12px;">
+        <!-- Cards são injetados aqui por JavaScript -->
+      </div>
+
+      <!-- Painel de detalhes e instalação -->
+      <div id="hfModelDetailsCard" style="display:none; margin-top:16px; padding:16px; background:var(--bg-card); border:1px solid var(--border-soft); border-radius:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
+          <div>
+            <h3 id="hfDetailTitle" style="margin:0 0 4px 0; font-size:18px;">Selecionar um modelo</h3>
+            <p id="hfDetailAuthor" style="margin:0 0 8px 0; color:var(--text-muted); font-size:14px;"></p>
+            <a href="#" id="hfDetailRepoLink" target="_blank" style="color:var(--accent); text-decoration:none; font-size:13px;">Ver no Hugging Face ↗</a>
+          </div>
+          <button class="btn" onclick="closeHFDetails()" style="padding:6px 12px; font-size:12px;">Fechar</button>
         </div>
-        <div style="margin-bottom:8px;">
-          <p class="field-label">Compatibilidade</p>
-          <div id="hfModelCompat" style="font-size:12px;color:var(--text-muted);"></div>
-        </div>
-        <div style="margin-bottom:12px;">
-          <p class="field-label">Pasta de destino</p>
-          <div class="field-row">
-            <input type="text" id="hfModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" readonly style="flex:1;">
-            <button type="button" class="btn" onclick="pickHFModelFolder()">Escolher pasta</button>
+
+        <div style="display:flex; gap:16px; margin-bottom:12px;">
+          <div style="flex:1;">
+            <p class="field-label">Descrição</p>
+            <div id="hfDetailDescription" style="font-size:13px; color:var(--text-muted); line-height:1.5;">—</div>
+          </div>
+          <div style="width:200px; display:flex; flex-direction:column; gap:8px;">
+            <p class="field-label">Compatibilidade CTranslate2</p>
+            <div id="hfDetailCompat" style="font-size:13px;">Verificando...</div>
           </div>
         </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+          <span class="chip" id="hfChipTask">Tarefa: —</span>
+          <span class="chip" id="hfChipSize">Tamanho: —</span>
+          <span class="chip" id="hfChipLicense">Licença: —</span>
+          <span class="chip" id="hfChipDownloads">Downloads: —</span>
+        </div>
+
         <div class="cta-row" style="gap:8px;">
-          <button class="btn primary" onclick="installSelectedHFModel()" id="btnInstallHFModel" disabled>Instalar modelo</button>
-          <button class="btn" onclick="cancelHFInstall()" id="btnCancelHFInstall" disabled style="display:none;background:var(--warning-soft);color:var(--warning);border-color:var(--warning);">Cancelar</button>
+          <button class="btn" onclick="installSelectedHFModel()" id="btnInstallHFModel" disabled>Instalar modelo</button>
           <button class="btn" onclick="viewHFModelPage()" id="btnViewHFPage" disabled>Abrir no Hugging Face</button>
+          <button class="btn" onclick="cancelHFInstall()" id="btnCancelHFInstall" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);display:none;">Cancelar</button>
         </div>
+
         <div id="hfModelBanner" class="confirm-banner" style="margin-top:8px;"></div>
+
+        <div style="margin-top:12px;">
+          <p class="field-label">Pasta de destino</p>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="hfModelPathInput" class="field-input" placeholder="Escolha uma pasta..." readonly>
+            <button class="btn" onclick="pickHFModelFolder()">Escolher pasta</button>
+          </div>
+          <p style="font-size:11px;color:var(--text-faint);margin-top:4px;">Os modelos são baixados para a pasta escolhida, nunca para C:\ como padrão global.</p>
+        </div>
+
+        <div id="hfDownloadProgressContainer" style="margin-top:12px; display:none;">
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">Progresso da instalação</div>
+          <div style="background:var(--bg-input);height:6px;border-radius:3px;overflow:hidden;">
+            <div id="hfDownloadProgress" style="background:var(--accent);height:100%;width:0%;"></div>
+          </div>
+          <div id="hfDownloadStatus" style="font-size:11px;color:var(--text-muted);margin-top:4px;">—</div>
+        </div>
       </div>
     </div>
-  </section>
-
-<!-- ============================================= -->
+  </section><!-- ============================================= -->
 <!-- CONFIGURAÇÃO GROQ API                         -->
 <!-- ============================================= -->
 <section class="screen" id="screen-groq-config">
@@ -3426,16 +3458,142 @@
     }
   }
 
-  function viewHFModelPage(){
-    if(!selectedHFModel) return;
-    window.open('https://huggingface.co/' + selectedHFModel, '_blank');
+  // ===========================================================
+  // HUGGING FACE MODEL BROWSER
+  // ===========================================================
+  let selectedHFModel = null;
+  let hfCatalog = [];
+  let hfCurrentSearch = '';
+
+  function closeHFDetails(){
+    const card = document.getElementById('hfModelDetailsCard');
+    if(card) card.style.display = 'none';
+    selectedHFModel = null;
   }
 
-  // ===========================================================
-  // HUGGING FACE MODEL BROWSER - Funções de UI
-  // ===========================================================
+  async function pickHFModelFolder(){
+    const folder = prompt('Informe o caminho da pasta para instalar modelos:', '');
+    if(folder){
+      document.getElementById('hfModelPathInput').value = folder;
+    }
+  }
 
-  let selectedHFModel = null;
+  async function searchHFModels(){
+    const searchInput = document.getElementById('hfSearchInput');
+    const query = searchInput ? searchInput.value.trim() : '';
+    hfCurrentSearch = query;
+    const state = document.getElementById('hfCatalogState');
+    const grid = document.getElementById('hfModelsGrid');
+
+    if(state) state.textContent = 'Buscando modelos...';
+    if(grid) grid.innerHTML = '';
+
+    try{
+      const result = await callApi('search_hf_models', query, '', '', 30);
+      const data = result.data || result;
+      hfCatalog = data.models || [];
+      renderHFCatalog(hfCatalog);
+      if(state){
+        state.textContent = hfCatalog.length + ' modelo(s) encontrado(s)' + (query ? ' para "' + query + '"' : '');
+      }
+    } catch(e){
+      if(state) state.textContent = 'Erro ao buscar modelos: ' + (e && e.message ? e.message : String(e));
+    }
+  }
+
+  function renderHFCatalog(models){
+    const grid = document.getElementById('hfModelsGrid');
+    if(!grid) return;
+    grid.innerHTML = '';
+
+    if(!models || models.length === 0){
+      grid.innerHTML = '<div style="grid-column:1/-1;color:var(--text-faint);padding:24px;">Nenhum modelo encontrado.</div>';
+      return;
+    }
+
+    models.forEach(m => {
+      const card = document.createElement('div');
+      card.className = 'model-card';
+      card.style.padding = '12px';
+      card.style.border = '1px solid var(--border-soft)';
+      card.style.borderRadius = '6px';
+      card.style.background = 'var(--bg-input)';
+      card.style.cursor = 'pointer';
+      card.onclick = () => selectHFModel(m.id);
+
+      const compatColor = m.compatibility === 'tested' ? 'var(--success)' :
+                         m.compatibility === 'untested' ? 'var(--text-muted)' :
+                         m.compatibility === 'incompatible' ? 'var(--danger)' :
+                         'var(--warning)';
+
+      card.innerHTML = '' +
+        '<div style="font-weight:bold; font-size:14px; margin-bottom:4px;">' + escapeHtml(m.id) + '</div>' +
+        '<div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">por <strong>' + escapeHtml(m.author || 'desconhecido') + '</strong></div>' +
+        '<div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">' + escapeHtml(m.description || '') + '</div>' +
+        '<div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">' +
+          '<span class="chip" style="font-size:10px; padding:2px 6px; background:var(--bg-input); border:1px solid var(--border-soft); border-radius:4px;">' + escapeHtml(m.task || 'tradução') + '</span>' +
+          '<span class="chip" style="font-size:10px; padding:2px 6px; background:var(--bg-input); border:1px solid var(--border-soft); border-radius:4px;">' + escapeHtml(m.size || '?') + '</span>' +
+          '<span class="chip" style="font-size:10px; padding:2px 6px; background:' + compatColor + '22; color:' + compatColor + '; border:1px solid ' + compatColor + '; border-radius:4px;">' + escapeHtml(m.compatibility || '?') + '</span>' +
+        '</div>' +
+        '<div style="font-size:11px; color:var(--text-faint);">' + escapeHtml(m.license || '') + ' • ' + escapeHtml(m.downloads || '0') + ' downloads</div>';
+
+      grid.appendChild(card);
+    });
+  }
+
+  async function selectHFModel(modelId){
+    selectedHFModel = modelId;
+    const detailsWrap = document.getElementById('hfDetailDescription');
+    const compatWrap = document.getElementById('hfDetailCompat');
+    const card = document.getElementById('hfModelDetailsCard');
+    const titleEl = document.getElementById('hfDetailTitle');
+    const authorEl = document.getElementById('hfDetailAuthor');
+    const repoLink = document.getElementById('hfDetailRepoLink');
+    const installBtn = document.getElementById('btnInstallHFModel');
+    const viewBtn = document.getElementById('btnViewHFPage');
+    const banner = document.getElementById('hfModelBanner');
+
+    if(banner) banner.classList.remove('show');
+
+    // Encontrar modelo no catálogo
+    const model = hfCatalog.find(m => m.id === modelId) || {};
+
+    if(titleEl) titleEl.textContent = modelId;
+    if(authorEl) authorEl.textContent = model.author || 'desconhecido';
+    if(repoLink){
+      repoLink.href = 'https://huggingface.co/' + modelId;
+      repoLink.textContent = 'Ver no Hugging Face ↗';
+    }
+    if(detailsWrap) detailsWrap.textContent = model.description || '—';
+    
+    if(compatWrap){
+      let color = 'var(--text-muted)';
+      let text = 'Compatibilidade não verificada';
+      if(model.compatibility === 'tested'){ color = 'var(--success)'; text = 'Compatível e validado'; }
+      else if(model.compatibility === 'untested'){ color = 'var(--text-muted)'; text = 'Compatível, não testado'; }
+      else if(model.compatibility === 'incompatible'){ color = 'var(--danger)'; text = 'Incompatível: ' + (model.compatibility_reason || ''); }
+      else if(model.compatibility === 'no_adapter'){ color = 'var(--warning)'; text = 'Sem adaptador: ' + (model.compatibility_reason || ''); }
+      compatWrap.innerHTML = '<span style="color:' + color + ';">' + text + '</span>';
+    }
+
+    document.getElementById('hfChipTask').textContent = 'Tarefa: ' + (model.task || '—');
+    document.getElementById('hfChipSize').textContent = 'Tamanho: ' + (model.size || '—');
+    document.getElementById('hfChipLicense').textContent = 'Licença: ' + (model.license || '—');
+    document.getElementById('hfChipDownloads').textContent = 'Downloads: ' + (model.downloads || '—');
+
+    if(card) card.style.display = '';
+    
+    if(installBtn){
+      installBtn.disabled = model.compatibility === 'incompatible' || model.compatibility === 'no_adapter';
+      installBtn.textContent = installBtn.disabled ? 'Modelo incompatível' : 'Instalar modelo';
+    }
+    if(viewBtn){ viewBtn.disabled = false; }
+  }
+
+  async function initHFBrowser(){
+    await searchHFModels();
+  }
+
 
   async function searchHFModels(){
     const searchInput = document.getElementById('hfSearchInput');
