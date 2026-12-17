@@ -110,9 +110,12 @@ class CredentialManager:
 
             class DATA_BLOB(ctypes.Structure):
                 _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_char_p)]
+                            ("pbData", ctypes.c_void_p)]
 
-            in_blob = DATA_BLOB(len(data), data)
+            # Cria buffer com tamanho exato e copia os dados.
+            in_buffer = ctypes.create_string_buffer(len(data))
+            in_buffer[:] = data
+            in_blob = DATA_BLOB(len(data), ctypes.cast(in_buffer, ctypes.c_void_p))
             out_blob = DATA_BLOB(0, None)
 
             # CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -142,9 +145,11 @@ class CredentialManager:
 
             class DATA_BLOB(ctypes.Structure):
                 _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_char_p)]
+                            ("pbData", ctypes.c_void_p)]
 
-            in_blob = DATA_BLOB(len(raw), raw)
+            in_buffer = ctypes.create_string_buffer(len(raw))
+            in_buffer[:] = raw
+            in_blob = DATA_BLOB(len(raw), ctypes.cast(in_buffer, ctypes.c_void_p))
             out_blob = DATA_BLOB(0, None)
 
             flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
