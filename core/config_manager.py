@@ -24,21 +24,8 @@ class ConfigManager:
         # então o usuário aponta onde baixou o script do GitHub:
         # https://github.com/CensoredUsername/unrpyc
         "unrpyc_path": "",
-        # Provedor de tradução ativo (ver core/translator.py ->
-        # Translator.PROVIDERS pra lista completa). "google" é o
-        # padrão porque não exige nenhuma chave configurada.
-        "translation_provider": "google",
-        # Se True, troca automaticamente pro próximo provedor da
-        # lista abaixo quando o provedor ativo parece ter bloqueado
-        # as requisições (ex: Google bloqueia depois de um volume
-        # grande de traduções em pouco tempo).
-        "translation_fallback_enabled": True,
-        "translation_fallback_order": ["google", "mymemory"],
-        # Configurações por provedor (principalmente chaves de API),
-        # indexado pelo id do provedor: {"deepl": {"api_key": "..."}}
-        "translation_provider_settings": {},
-        # Engine de tradução ativo: "google" | "local" | "api"
-        "translation_engine": "google",
+        # Engine de tradução ativo: "local" | "groq" | null (não selecionado)
+        "translation_engine": None,
         # Configurações específicas do engine ativo
         "translation_engine_settings": {},
         # Configurações do motor local (IA offline)
@@ -54,11 +41,10 @@ class ConfigManager:
         "local_ai_enabled": False,
         # Caminho da pasta onde o modelo está instalado (escolhido pelo usuário)
         "local_model_path": "",
-        # Configurações do motor por API (IA online)
-        "api_ai": {
-            "provider": "openai",
-            "model": "gpt-3.5-turbo",
-            "base_url": "",
+        # Configurações do motor por API - Groq (IA online)
+        "groq_api": {
+            "model": "",
+            "base_url": "https://api.groq.com/openai/v1",
             "api_key_stored": False,
             "instructions": "",
             "source_language": "auto",
