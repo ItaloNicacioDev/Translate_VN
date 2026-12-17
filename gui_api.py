@@ -1447,7 +1447,140 @@ class Api:
                 raise RuntimeError(result["error"])
             return {"removed": True, "model_id": model_id}
 
-        return self._wrap(_remove, lock=False)
+    # ===================================================
+    # IA Local - configuração persistente (habilitado, caminho)
+    # ===================================================
+    def get_local_ai_config(self):
+        """Retorna configuracao completa da IA Local (habilitado, caminho, modelo instalado)."""
+        def _get():
+            config = self.project_manager.config
+            local_ai = config.get("local_ai", {}) or {}
+            enabled = bool(config.get("local_ai_enabled", False))
+            model_path = config.get("local_model_path", "") or ""
+
+            effective_path = None
+            installed = False
+            validation = None
+
+            if model_path:
+                validation = self.model_manager.validate_model(model_path)
+                installed = validation["ok"]
+                effective_path = model_path
+            else:
+                model_id = local_ai.get("model_id", "m2m100_418m_int8")
+                installed = self.model_manager.is_installed(model_id)
+                effective_path = str(self.model_manager.model_path(model_id)) if installed else None
+
+            self.ai_local.set_enabled(enabled)
+            if model_path:
+                self.ai_local.set_custom_model_path(model_path)
+            else:
+                self.ai_local.set_custom_model_path(None)
+
+            return {
+                "enabled": enabled,
+                "model_path": model_path,
+                "effective_path": effective_path,
+                "installed": installed,
+                "validation": validation,
+                "model_config": local_ai,
+                "drives": self.model_manager.get_available_drives(),
+            }
+
+        return self._wrap(_get)
+
+    def set_local_ai_enabled(self, enabled: bool):
+        """Habilita ou desabilita a IA Local (persistente)."""
+        def _set():
+            config = self.project_manager.config
+            config.update({
+                "local_ai_enabled": bool(enabled),
+            })
+            self.ai_local.set_enabled(bool(enabled))
+            return {"enabled": bool(enabled)}
+
+        return self._wrap(_set)
+
+    def set_local_model_path(self, path: str):
+        """Define o caminho da pasta do modelo (qualquer disco)."""
+        def _set():
+            config = self.project_manager.config
+            config.update({
+                "local_model_path": path,
+            })
+            self.ai_local.set_custom_model_path(path if path else None)
+
+            if path:
+                validation = self.model_manager.validate_model(path)
+                return {
+                    "path": path,
+                    "valid": validation["ok"],
+                    "error": validation.get("error"),
+                }
+            return {"path": "", "valid": False, "error": "Caminho vazio."}
+
+        return self._wrap(_set)
+
+    def pick_folder_for_model(self):
+        """Abre seletor nativo de pasta do Windows para escolha do modelo."""
+        def _pick():
+            import webview
+            result = webview.windows[0].create_file_dialog(
+                webview.FOLDER_DIALOG
+            )
+            if not result:
+                return {"ok": True, "data": None}
+            return {"ok": True, "data": result[0]}
+
+        return self._wrap(_pick, lock=False)
+
+    def validate_model_path(self, path: str):
+        """Valida se um caminho contem um modelo CTranslate2 valido."""
+        def _validate():
+            validation = self.model_manager.validate_model(path)
+            return validation
+
+        return self._wrap(_validate)
+
+    def get_available_drives(self):
+        """Lista unidades de disco disponiveis."""
+        def _get():
+            drives = self.model_manager.get_available_drives()
+            return {"drives": drives}
+
+        return self._wrap(_get)
+
+    def install_local_model_to_path(self, model_id: str, target_path: str):
+        """
+        Instala (baixa) um modelo em caminho especifico escolhido pelo usuario.
+        Nao faz download automatico.
+        """
+        def _install():
+            if not self.ai_local.is_enabled():
+                raise RuntimeError(
+                    "IA Local esta desabilitada. Habilite-a antes de instalar o modelo."
+                )
+
+            result = self.model_manager.download_model(
+                model_id,
+                target_dir_override=target_path,
+            )
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+
+            self.project_manager.config.update({
+                "local_model_path": target_path,
+            })
+            self.ai_local.set_custom_model_path(target_path)
+
+            return {
+                "installed": True,
+                "model_id": model_id,
+                "path": target_path,
+            }
+
+        return self._wrap(_install, lock=False)
+
 
     # ===================================================
     # API Key (cofre seguro - nunca em texto puro)
