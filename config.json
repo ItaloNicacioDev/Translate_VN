@@ -18,5 +18,6 @@
     "translation_provider_settings": {},
     "groq_api": {
         "api_key_stored": true
-    }
+    },
+    "local_ai_enabled": true
 }
