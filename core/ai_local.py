@@ -452,5 +452,12 @@ class LocalAIEngine(TranslationEngine):
     def get_stats(self) -> Dict[str, Any]:
         return dict(self.stats)
 
+    # --------------------------------------------------------------
+    # Interface TranslationEngine
+    # --------------------------------------------------------------
+    def get_supported_languages(self) -> List[str]:
+        """Retorna idiomas suportados pelo M2M100."""
+        return AIModelManager.supported_languages()
+
 
 __all__ = ["LocalAIEngine", "PRIORITY_PAIRS"]
