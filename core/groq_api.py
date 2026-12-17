@@ -375,6 +375,12 @@ class GroqApiEngine(TranslationEngine):
         """
         Consulta a API Groq para obter a lista de modelos disponíveis.
         Retorna (sucesso, lista_de_modelos, mensagem_erro).
+
+        Diferencia erros:
+        - 401/403: erro de autenticação (chave inválida)
+        - 429: limite de requisições excedido
+        - 5xx: servidor indisponível
+        - timeout/conexão: falha de rede
         """
         if not self._api_key_stored and not self._get_api_key():
             return False, [], "Nenhuma API Key da Groq configurada."
@@ -392,7 +398,10 @@ class GroqApiEngine(TranslationEngine):
         try:
             resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
             if resp.status_code == 200:
-                data = resp.json()
+                try:
+                    data = resp.json()
+                except (ValueError, KeyError):
+                    return False, [], "Resposta da API Groq não contém JSON válido."
                 models = []
                 for item in data.get("data", []):
                     model_id = item.get("id")
@@ -402,7 +411,14 @@ class GroqApiEngine(TranslationEngine):
                 self._models_fetched = True
                 return True, models, None
             elif resp.status_code in (401, 403):
-                return False, [], "Erro de autenticação (401/403) ao consultar modelos da Groq."
+                return False, [], "Erro de autenticação (401/403). A API Key da Groq pode ser inválida ou expirada."
+            elif resp.status_code == 429:
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after:
+                    return False, [], f"Limite de requisições excedido (429). Tente novamente em {retry_after}s."
+                return False, [], "Limite de requisições excedido (429). Tente novamente mais tarde."
+            elif 500 <= resp.status_code < 600:
+                return False, [], f"Servidor da Groq indisponível (HTTP {resp.status_code}). Tente novamente mais tarde."
             else:
                 return False, [], f"Erro ao consultar modelos da Groq (HTTP {resp.status_code})."
         except requests.exceptions.Timeout:
@@ -415,6 +431,22 @@ class GroqApiEngine(TranslationEngine):
     def get_available_models(self) -> List[str]:
         """Retorna a lista de modelos em cache, se já foi buscada."""
         return list(self._available_models)
+
+    def has_api_key(self) -> bool:
+        """
+        Verifica se há uma API Key armazenada no cofre seguro.
+        Não retorna a chave, apenas confirma sua presença.
+        """
+        try:
+            key = self._get_api_key()
+            return key is not None and len(key) > 0
+        except Exception:
+            return False
+
+    def clear_cached_models(self) -> None:
+        """Limpa o cache de modelos para forçar nova consulta na próxima chamada."""
+        self._available_models = []
+        self._models_fetched = False
 
     # --------------------------------------------------------------
     # Contexto narrativo (glossário, personagens, etc.)
