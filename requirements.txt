@@ -3,7 +3,6 @@ certifi==2026.6.17
 charset-normalizer==3.4.7
 ctranslate2==4.9.3
 deep-translator==1.11.4
-huggingface_hub==0.26.2
 idna==3.18
 keyring==25.3.0
 langdetect==1.0.9
