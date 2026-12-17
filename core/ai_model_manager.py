@@ -33,6 +33,7 @@ import threading
 import tempfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
+import requests
 
 from core.logger import Logger
 
@@ -447,30 +448,46 @@ class AIModelManager:
         limit: int = 50,
     ) -> List[Dict]:
         try:
-            from huggingface_hub import HfApi
+            import requests
         except Exception:
-            self.logger.error("huggingface_hub não instalado.")
+            self.logger.error("requests não instalado.")
             return []
 
         try:
-            api = HfApi()
-            models = api.list_models(
-                search=search,
-                author=author,
-                task=task,
-                limit=limit,
+            # Usar API HTTP pública do Hugging Face Hub
+            params = {}
+            if search:
+                params["search"] = search
+            if author:
+                params["author"] = author
+            if task:
+                params["pipeline_tag"] = task
+            params["limit"] = min(limit, 100)
+
+            resp = requests.get(
+                "https://huggingface.co/api/models",
+                params=params,
+                timeout=30,
             )
+            if resp.status_code != 200:
+                self.logger.error(f"Falha ao buscar modelos no Hugging Face: HTTP {resp.status_code}")
+                return []
+
+            data = resp.json()
             results = []
-            for m in models:
+            for m in data:
                 results.append({
-                    "model_id": m.modelId if hasattr(m, "modelId") else str(m),
-                    "author": getattr(m, "author", ""),
-                    "task": getattr(m, "pipeline_tag", ""),
-                    "downloads": getattr(m, "downloads", 0),
-                    "likes": getattr(m, "likes", 0),
-                    "tags": getattr(m, "tags", []),
+                    "model_id": m.get("id", ""),
+                    "author": m.get("author", ""),
+                    "task": m.get("pipeline_tag", ""),
+                    "downloads": m.get("downloads", 0),
+                    "likes": m.get("likes", 0),
+                    "tags": m.get("tags", []),
                 })
             return results
+        except Exception as exc:
+            self.logger.error(f"Falha ao buscar modelos no Hugging Face: {exc}")
+            return []
         except Exception as exc:
             self.logger.error(f"Falha ao buscar modelos no Hugging Face: {exc}")
             return []
@@ -570,22 +587,30 @@ class AIModelManager:
         Retorna None se não houver hashes verificáveis disponíveis.
         """
         try:
-            from huggingface_hub import HfApi
+            import requests
         except Exception:
             return None
 
         try:
-            api = HfApi()
-            model_info = api.model_info(repo_id=model_id, revision=revision or "main")
-            siblings = getattr(model_info, "siblings", None) or []
+            # Usar API HTTP pública do Hugging Face Hub para obter metadados de arquivos
+            url = f"https://huggingface.co/api/models/{model_id}"
+            params = {"revision": revision or "main"}
+            resp = requests.get(url, params=params, timeout=30)
+            if resp.status_code != 200:
+                return None
+
+            data = resp.json()
+            siblings = data.get("siblings", []) or []
             hashes: Dict[str, str] = {}
             for sibling in siblings:
-                fname = getattr(sibling, "rfilename", None)
-                lfs = getattr(sibling, "lfs", None) or {}
+                fname = sibling.get("rfilename")
+                lfs = sibling.get("lfs") or {}
                 sha256 = lfs.get("sha256") if isinstance(lfs, dict) else None
                 if fname and sha256:
                     hashes[fname] = sha256
             return hashes if hashes else None
+        except Exception:
+            return None
         except Exception:
             # Se não conseguir obter hashes da fonte confiável, retorna None.
             # A autenticidade não será verificável criptograficamente.
@@ -609,10 +634,10 @@ class AIModelManager:
 
         O download é feito arquivo por arquivo (via hf_hub_download) para
         permitir cancelamento entre arquivos. snapshot_download não expõe
-        mecanismo de cancelamento em huggingface_hub==0.26.2.
+        mecanismo de cancelamento na API HTTP pública do Hugging Face Hub.
 
         IMPORTANTE sobre cancelamento durante transferência de arquivo:
-        A API hf_hub_download() do huggingface_hub 0.26.2 NÃO expõe parâmetro
+        A API HTTP pública do Hugging Face Hub não expõe mecanismo de cancelamento
         de cancelamento, callback de progresso ou mecanismo para interromper
         a transferência de um arquivo individual em andamento. O cancel_event
         é consultado ANTES e DEPOIS de cada arquivo, mas não pode interromper
@@ -654,13 +679,13 @@ class AIModelManager:
             }
 
         try:
-            from huggingface_hub import HfApi, hf_hub_download
+            import requests
         except Exception:
             if atomic:
                 self._cleanup_temp(model_id)
             return {
                 "ok": False,
-                "error": "huggingface_hub não instalado. Instale a dependência para baixar modelos.",
+                "error": "requests não instalado. Não é possível baixar modelos.",
                 "source_integrity_verified": False,
             }
 
@@ -690,26 +715,61 @@ class AIModelManager:
         patterns = allow_patterns if allow_patterns is not None else self.DEFAULT_ALLOW_PATTERNS
 
         try:
-            api = HfApi()
-            # Lista todos os arquivos do repositório
-            all_files = api.list_repo_files(repo_id=entry.repo_id, revision=revision or "main")
-            # Filtra pelos padrões permitidos
-            files_to_download = [
-                f for f in all_files if self._matches_patterns(f, patterns)
-            ]
+            import requests
+        except Exception:
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {
+                "ok": False,
+                "error": "requests não instalado. Não é possível baixar modelos.",
+                "source_integrity_verified": False,
+            }
 
-            if not files_to_download:
+        # Lista todos os arquivos do repositório via API HTTP pública
+        try:
+            resp = requests.get(
+                f"https://huggingface.co/api/models/{entry.repo_id}",
+                params={"revision": revision or "main"},
+                timeout=30,
+            )
+            if resp.status_code != 200:
                 if atomic:
                     self._cleanup_temp(model_id)
                 return {
                     "ok": False,
-                    "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {entry.repo_id}.",
+                    "error": f"Falha ao listar arquivos do repositório: HTTP {resp.status_code}",
                     "source_integrity_verified": False,
                 }
+            data = resp.json()
+            all_files = [s.get("rfilename") for s in (data.get("siblings") or []) if s.get("rfilename")]
+        except Exception as exc:
+            self.logger.error(f"Falha ao listar arquivos: {exc}")
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {
+                "ok": False,
+                "error": f"Falha ao listar arquivos do repositório: {exc}",
+                "source_integrity_verified": False,
+            }
 
-            total_files = len(files_to_download)
-            downloaded_files = 0
+        # Filtra pelos padrões permitidos
+        files_to_download = [
+            f for f in all_files if self._matches_patterns(f, patterns)
+        ]
 
+        if not files_to_download:
+            if atomic:
+                self._cleanup_temp(model_id)
+            return {
+                "ok": False,
+                "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {entry.repo_id}.",
+                "source_integrity_verified": False,
+            }
+
+        total_files = len(files_to_download)
+        downloaded_files = 0
+
+        try:
             for idx, filename in enumerate(files_to_download):
                 # Verifica cancelamento ANTES de iniciar cada arquivo
                 if ev.is_set():
@@ -724,13 +784,42 @@ class AIModelManager:
                     }
 
                 try:
-                    hf_hub_download(
-                        repo_id=entry.repo_id,
-                        filename=filename,
-                        local_dir=str(download_dir),
-                        local_dir_use_symlinks=False,
-                        revision=revision or "main",
-                    )
+                    # Download direto via HTTP do Hugging Face
+                    file_url = f"https://huggingface.co/{entry.repo_id}/resolve/{revision or 'main'}/{filename}"
+                    file_resp = requests.get(file_url, stream=True, timeout=60)
+                    if file_resp.status_code != 200:
+                        if atomic:
+                            self._cleanup_temp(model_id)
+                        return {
+                            "ok": False,
+                            "error": f"Falha ao baixar arquivo '{filename}': HTTP {file_resp.status_code}",
+                            "source_integrity_verified": False,
+                        }
+
+                    out_path = download_dir / filename
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(out_path, "wb") as f:
+                        for chunk in file_resp.iter_content(chunk_size=8192):
+                            if ev.is_set():
+                                self.logger.warning(f"Download cancelado durante arquivo {filename}")
+                                if atomic:
+                                    self._cleanup_temp(model_id)
+                                return {
+                                    "ok": False,
+                                    "error": "Download cancelado pelo usuário.",
+                                    "cancelled": True,
+                                    "source_integrity_verified": False,
+                                }
+                            if chunk:
+                                f.write(chunk)
+                                if progress_callback:
+                                    try:
+                                        progress_callback(
+                                            f.tell(),
+                                            int(file_resp.headers.get("content-length", 0)),
+                                        )
+                                    except Exception:
+                                        pass
                 except Exception as exc:
                     self.logger.error(f"Falha ao baixar arquivo {filename}: {exc}")
                     if atomic:
@@ -800,9 +889,15 @@ class AIModelManager:
         # Resolve commit hash da revisão baixada (se disponível)
         commit_hash = None
         try:
-            api = HfApi()
-            model_info = api.model_info(repo_id=entry.repo_id, revision=revision or "main")
-            commit_hash = getattr(model_info, "sha", None) or getattr(model_info, "commit_hash", None)
+            import requests
+            resp = requests.get(
+                f"https://huggingface.co/api/models/{entry.repo_id}",
+                params={"revision": revision or "main"},
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                commit_hash = data.get("sha") or data.get("commit_hash")
         except Exception:
             # Não falha o download por não conseguir obter o hash
             pass
