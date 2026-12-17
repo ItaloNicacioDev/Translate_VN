@@ -704,6 +704,7 @@
         </div>
         <div class="cta-row" style="gap:8px;">
           <button class="btn primary" onclick="installSelectedHFModel()" id="btnInstallHFModel" disabled>Instalar modelo</button>
+          <button class="btn" onclick="cancelHFInstall()" id="btnCancelHFInstall" disabled style="display:none;background:var(--warning-soft);color:var(--warning);border-color:var(--warning);">Cancelar</button>
           <button class="btn" onclick="viewHFModelPage()" id="btnViewHFPage" disabled>Abrir no Hugging Face</button>
         </div>
         <div id="hfModelBanner" class="confirm-banner" style="margin-top:8px;"></div>
@@ -3208,14 +3209,18 @@
     }
 
     const btn = document.getElementById('btnInstallHFModel');
+    const cancelBtn = document.getElementById('btnCancelHFInstall');
     const progress = document.getElementById('hfDownloadProgress');
     const status = document.getElementById('hfDownloadStatus');
     const banner = document.getElementById('hfModelBanner');
 
     if(btn){ btn.disabled = true; btn.textContent = 'Baixando...'; }
+    if(cancelBtn){ cancelBtn.disabled = false; cancelBtn.style.display = 'inline-block'; }
     if(progress) progress.style.width = '0%';
     if(status) status.textContent = 'Iniciando download...';
     if(banner) banner.classList.remove('show');
+
+    let cancelled = false;
 
     try{
       // Chamar install_local_model_to_path com o model_id selecionado
@@ -3223,20 +3228,55 @@
       // Para modelos do browser, usamos o model_id como identificador.
       const result = await callApi('install_local_model_to_path', selectedHFModel, modelPath);
       if(result && result.installed){
-        if(status) status.textContent = 'Download concluído.';
+        if(status) status.textContent = 'Instalacao concluida.';
         if(progress) progress.style.width = '100%';
         if(banner){
-          banner.textContent = 'Modelo instalado com sucesso!';
+          let msg = 'Modelo instalado com sucesso!';
+          if(result.commit_hash){
+            msg += ' (revisao: ' + result.commit_hash.substring(0, 12) + ')';
+          }
+          banner.textContent = msg;
           banner.classList.add('show');
           banner.style.background = 'var(--success-soft)';
           banner.style.color = 'var(--success)';
         }
       }
     } catch(e){
-      if(status) status.textContent = 'Erro no download.';
+      if(status) status.textContent = 'Erro na instalacao.';
       if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
     } finally {
+      cancelled = true;
       if(btn){ btn.disabled = false; btn.textContent = 'Instalar modelo'; }
+      if(cancelBtn){ cancelBtn.disabled = true; cancelBtn.style.display = 'none'; }
+    }
+  }
+
+  async function cancelHFInstall(){
+    if(!selectedHFModel) return;
+    const btn = document.getElementById('btnCancelHFInstall');
+    const status = document.getElementById('hfDownloadStatus');
+    const banner = document.getElementById('hfModelBanner');
+    if(btn){ btn.disabled = true; btn.textContent = 'Cancelando...'; }
+    if(status) status.textContent = 'Cancelando instalacao...';
+
+    try{
+      const result = await callApi('cancel_model_installation', selectedHFModel);
+      if(result && result.cancelled){
+        if(status) status.textContent = 'Instalacao cancelada.';
+        if(banner){
+          banner.textContent = 'Instalacao cancelada pelo usuario.';
+          banner.classList.add('show');
+          banner.style.background = 'var(--warning-soft)';
+          banner.style.color = 'var(--warning)';
+        }
+      }
+    } catch(e){
+      if(status) status.textContent = 'Erro ao cancelar.';
+      if(banner){ banner.textContent = 'Erro: ' + (e && e.message ? e.message : String(e)); banner.classList.add('show'); }
+    } finally {
+      if(btn){ btn.disabled = true; btn.textContent = 'Cancelar'; btn.style.display = 'none'; }
+      const installBtn = document.getElementById('btnInstallHFModel');
+      if(installBtn){ installBtn.disabled = false; installBtn.textContent = 'Instalar modelo'; }
     }
   }
 
