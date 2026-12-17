@@ -144,16 +144,19 @@ class GuiLogHandler(logging.Handler):
             pass
 
 
-def attach_gui_log_handler(get_window):
+def attach_gui_log_handler(get_window, api=None):
     """Anexa o handler acima ao logger 'TranslateVN' que o
-    core/logger.py ja cria. So' precisa ser chamado uma vez."""
+    core/logger.py ja cria. So' precisa ser chamado uma vez.
 
+    Se 'api' for fornecido, o handler consegue verificar se o
+    navegador HF esta ativo e pular evaluate_js para evitar
+    JavascriptException.
+    """
     logger = logging.getLogger("TranslateVN")
-
     handler = GuiLogHandler(get_window)
-
+    if api is not None:
+        handler._hf_browser_active = getattr(api, '_hf_browser_active', False)
     handler.setFormatter(logging.Formatter("%(message)s"))
-
     logger.addHandler(handler)
 
 
