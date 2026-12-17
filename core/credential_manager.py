@@ -104,25 +104,59 @@ class CredentialManager:
     # Backend: DPAPI nativo via ctypes (Windows crypt32.dll)
     # ------------------------------------------------------------------
     def _dpapi_encrypt(self, plaintext: str) -> Optional[str]:
-        """Criptografa com DPAPI do usuário atual. Retorna base64."""
+        """
+        Criptografa com DPAPI do usuário atual. Retorna base64.
+
+        Implementação corrigida para Windows 64 bits e Python 3.14:
+        - Define argtypes/restype das funções nativas para conversão
+          de tipos segura pelo ctypes.
+        - Usa ctypes.addressof() em vez de ctypes.cast() para obter
+          endereços de buffer, evitando OverflowError em ponteiros
+          de 64 bits.
+        """
         try:
             data = plaintext.encode("utf-16-le")
 
             class DATA_BLOB(ctypes.Structure):
-                _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_void_p)]
+                _fields_ = [
+                    ("cbData", ctypes.c_uint32),
+                    ("pbData", ctypes.c_void_p),
+                ]
 
             # Cria buffer com tamanho exato e copia os dados.
             in_buffer = ctypes.create_string_buffer(len(data))
-            in_buffer[:] = data
-            in_blob = DATA_BLOB(len(data), ctypes.cast(in_buffer, ctypes.c_void_p))
-            out_blob = DATA_BLOB(0, None)
+            ctypes.memmove(in_buffer, data, len(data))
+
+            # Monta DATA_BLOB com endereço obtido via addressof (não ctypes.cast,
+            # que causa OverflowError em ponteiros de 64 bits no Python 3.14).
+            in_blob = DATA_BLOB(
+                ctypes.c_uint32(len(data)),
+                ctypes.c_void_p(ctypes.addressof(in_buffer)),
+            )
+            out_blob = DATA_BLOB(ctypes.c_uint32(0), ctypes.c_void_p(None))
+
+            # Configura assinaturas das funções nativas para conversão segura.
+            crypt32 = ctypes.windll.crypt32
+            crypt32.CryptProtectData.argtypes = [
+                ctypes.POINTER(DATA_BLOB),   # pDataIn
+                ctypes.c_wchar_p,            # szDataDescr
+                ctypes.POINTER(DATA_BLOB),   # pOptionalEntropy
+                ctypes.c_void_p,             # pvReserved
+                ctypes.c_void_p,             # pPromptStruct
+                ctypes.c_uint32,             # dwFlags
+                ctypes.POINTER(DATA_BLOB),   # pDataOut
+            ]
+            crypt32.CryptProtectData.restype = ctypes.c_bool
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            kernel32.LocalFree.restype = ctypes.c_void_p
 
             # CRYPTPROTECT_UI_FORBIDDEN = 0x1
             flags = 0x1
-            res = ctypes.windll.crypt32.CryptProtectData(
+            res = crypt32.CryptProtectData(
                 ctypes.byref(in_blob),
-                self._SECRET_PREFIX.encode("utf-16-le"),
+                self._SECRET_PREFIX,
                 None,
                 None,
                 None,
@@ -133,27 +167,54 @@ class CredentialManager:
                 return None
 
             raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+            kernel32.LocalFree(out_blob.pbData)
             return base64.b64encode(raw).decode("ascii")
         except Exception as exc:
             self.logger.error(f"DPAPI encrypt falhou: {exc}")
             return None
 
     def _dpapi_decrypt(self, ciphertext_b64: str) -> Optional[str]:
+        """
+        Descriptografa com DPAPI do usuário atual. Retorna texto puro.
+
+        Mesmas correções de 64 bits que _dpapi_encrypt.
+        """
         try:
             raw = base64.b64decode(ciphertext_b64)
 
             class DATA_BLOB(ctypes.Structure):
-                _fields_ = [("cbData", ctypes.c_uint32),
-                            ("pbData", ctypes.c_void_p)]
+                _fields_ = [
+                    ("cbData", ctypes.c_uint32),
+                    ("pbData", ctypes.c_void_p),
+                ]
 
             in_buffer = ctypes.create_string_buffer(len(raw))
-            in_buffer[:] = raw
-            in_blob = DATA_BLOB(len(raw), ctypes.cast(in_buffer, ctypes.c_void_p))
-            out_blob = DATA_BLOB(0, None)
+            ctypes.memmove(in_buffer, raw, len(raw))
+
+            in_blob = DATA_BLOB(
+                ctypes.c_uint32(len(raw)),
+                ctypes.c_void_p(ctypes.addressof(in_buffer)),
+            )
+            out_blob = DATA_BLOB(ctypes.c_uint32(0), ctypes.c_void_p(None))
+
+            crypt32 = ctypes.windll.crypt32
+            crypt32.CryptUnprotectData.argtypes = [
+                ctypes.POINTER(DATA_BLOB),   # pDataIn
+                ctypes.POINTER(ctypes.c_wchar_p),  # szDataDescr (opcional)
+                ctypes.POINTER(DATA_BLOB),   # pOptionalEntropy
+                ctypes.c_void_p,             # pvReserved
+                ctypes.c_void_p,             # pPromptStruct
+                ctypes.c_uint32,             # dwFlags
+                ctypes.POINTER(DATA_BLOB),   # pDataOut
+            ]
+            crypt32.CryptUnprotectData.restype = ctypes.c_bool
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            kernel32.LocalFree.restype = ctypes.c_void_p
 
             flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
-            res = ctypes.windll.crypt32.CryptUnprotectData(
+            res = crypt32.CryptUnprotectData(
                 ctypes.byref(in_blob),
                 None,
                 None,
@@ -166,7 +227,7 @@ class CredentialManager:
                 return None
 
             dec = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+            kernel32.LocalFree(out_blob.pbData)
             return dec.decode("utf-16-le")
         except Exception as exc:
             self.logger.error(f"DPAPI decrypt falhou: {exc}")
