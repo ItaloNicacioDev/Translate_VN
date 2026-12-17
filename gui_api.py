@@ -173,6 +173,29 @@ class Api:
         self.translator = Translator()
 
         # ===================================================
+        # Motores de IA (local e por API)
+        # ===================================================
+        self.ai_local = LocalAIEngine()
+        self.ai_api = APIAIEngine()
+        self.model_manager = AIModelManager()
+
+        # Registry de engines disponíveis (intercambiáveis)
+        self._engines: dict = {
+            "google": self.translator,
+            "local": self.ai_local,
+            "api": self.ai_api,
+        }
+
+        # Engine ativo (determinado pela config salvada)
+        config = self.project_manager.config
+        self._active_engine_id = config.get("translation_engine", "google")
+        if self._active_engine_id not in self._engines:
+            self._active_engine_id = "google"
+
+        # Aplica as configurações salvas de cada engine
+        self._apply_saved_translation_engine()
+
+        # ===================================================
         # Inicializar gerenciador de plugins
         # ===================================================
         self.plugin_manager = PluginManager(
