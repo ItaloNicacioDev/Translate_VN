@@ -1248,6 +1248,45 @@ class Api:
         return self._wrap(_test, lock=False)
 
     # ===================================================
+    # Validação de chave digitada e busca de modelos
+    # ===================================================
+    def validate_and_fetch_groq_models(self, api_key: str):
+        """
+        Valida uma API Key digitada (não salva) e consulta a lista
+        de modelos disponíveis na Groq.
+
+        Usado pela consulta automática ao colar a chave na interface.
+
+        Retorna dict com:
+          - ok: bool
+          - models: lista de modelos com metadados (inclui free_tier)
+          - error: mensagem de erro, se houver
+          - authenticated: bool, se a chave autenticou com sucesso
+        """
+        def _validate_and_fetch():
+            # Primeiro, testa se a chave é válida fazendo uma requisição
+            # simples de listagem de modelos (que requer autenticação)
+            ok, models, error = self.groq_api.fetch_available_models(
+                api_key=api_key
+            )
+            if not ok:
+                return {
+                    "ok": False,
+                    "models": [],
+                    "error": error,
+                    "authenticated": False,
+                }
+
+            return {
+                "ok": True,
+                "models": models,
+                "error": None,
+                "authenticated": True,
+            }
+
+        return self._wrap(_validate_and_fetch, lock=False)
+
+    # ===================================================
     # Provedores de tradução (compatibilidade com UI antiga)
     # ===================================================
     def get_translation_providers(self):
@@ -1684,6 +1723,83 @@ class Api:
             }
 
         return self._wrap(_get)
+
+    # ===================================================
+    # Hugging Face - compatibilidade e instalação
+    # ===================================================
+    def classify_hf_model_compatibility(self, model_id: str):
+        """
+        Classifica um modelo do Hugging Face quanto à compatibilidade
+        com o mecanismo local do TranslateVN (CTranslate2).
+
+        Retorna dict com:
+          - compatibility: "tested" | "untested" | "incompatible" | "no_adapter"
+          - compatibility_reason: explicação
+          - model_id: id do modelo
+        """
+        def _classify():
+            info = {
+                "model_id": model_id,
+                "tags": [],
+                "task": "",
+            }
+            result = self.model_manager.classify_compatibility(info)
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "compatibility": result.get("compatibility", "untested"),
+                "compatibility_reason": result.get("compatibility_reason", ""),
+            }
+
+        return self._wrap(_classify)
+
+    def install_hf_model(self, model_id: str, target_path: str):
+        """
+        Instala um modelo do Hugging Face com fluxo completo:
+        download → conversão → validação → registro.
+
+        Não faz download automático; só executa quando o usuário
+        solicita explicitamente.
+
+        Retorna dict com:
+          - ok: bool
+          - model_path: caminho do modelo instalado
+          - commit_hash: revisão imutável do repositório
+          - source_integrity_verified: bool
+          - converted_model_validated: bool
+          - already_installed: bool
+          - error: mensagem de erro, se houver
+        """
+        def _install():
+            # Busca hashes esperados da fonte confiável (se disponível)
+            expected_hashes = self.model_manager.fetch_expected_hashes(
+                model_id,
+                revision=None,
+            )
+
+            result = self.model_manager.install_model_complete(
+                model_id,
+                target_dir_override=target_path,
+                expected_hashes=expected_hashes,
+            )
+            if not result["ok"]:
+                return result
+
+            return {
+                "ok": True,
+                "model_path": result.get("model_path"),
+                "commit_hash": result.get("commit_hash"),
+                "source_integrity_verified": result.get(
+                    "source_integrity_verified", False
+                ),
+                "converted_model_validated": result.get(
+                    "converted_model_validated", False
+                ),
+                "already_installed": result.get("already_installed", False),
+                "validation": result.get("validation"),
+            }
+
+        return self._wrap(_install, lock=False)
 
     # ===================================================
     # API Key (cofre seguro - nunca em texto puro)
