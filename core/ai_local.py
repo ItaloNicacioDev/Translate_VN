@@ -38,6 +38,16 @@ DEFAULT_COMPUTE_TYPE = "int8"
 DEFAULT_BATCH_SIZE = 8
 MAX_BATCH_SIZE = 32
 
+# Atributos de classe exigidos pelo harness de progresso da GUI
+# (_translate_with_progress em gui_api.py). O motor local não
+# depende de rede, então estes valores são conservadores.
+MAX_RETRY_ROUNDS = 1
+RETRY_BACKOFF_SECONDS = [2, 5, 15, 30]
+MAX_WORKERS = 2
+REQUEST_DELAY_SECONDS = 0.05
+BATCH_SIZE = 8
+BATCH_PAUSE_SECONDS = 0
+
 # Limite absoluto de RAM (bytes) para o motor local.
 # 2 GB = 2 * 1024**3
 RAM_LIMIT_BYTES = 2 * 1024 ** 3
