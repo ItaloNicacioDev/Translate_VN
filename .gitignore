@@ -253,3 +253,7 @@ dist/TranslateVN-GUI/_internal/webview/lib/runtimes/win-arm64/native/WebView2Loa
 dist/TranslateVN-GUI/_internal/webview/lib/runtimes/win-x64/native/WebView2Loader.dll
 dist/TranslateVN-GUI/_internal/webview/lib/runtimes/win-x86/native/WebView2Loader.dll
 Output/TranslateVN-Setup.exe
+database.db
+__pycache__/gui_api.cpython-314.pyc
+core/__pycache__/translator.cpython-314.pyc
+logs/2026-12-16.log
