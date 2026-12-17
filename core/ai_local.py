@@ -24,6 +24,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 from typing import List, Tuple, Optional, Dict, Any
 
 from core.translation_interface import TranslationEngine
@@ -109,6 +110,12 @@ class LocalAIEngine(TranslationEngine):
         self._source_language: str = "auto"
         self._target_language: str = "pt"
 
+        # Controle de ativação persistente (habilitado/desabilitado pelo usuário)
+        self._enabled: bool = False
+
+        # Caminho customizado do modelo (escolhido pelo usuário, qualquer disco)
+        self._custom_model_path: Optional[str] = None
+
         # Estatísticas rápidas (para diagnóstico / UI)
         self.stats: Dict[str, Any] = {
             "load_time_seconds": 0.0,
@@ -154,24 +161,75 @@ class LocalAIEngine(TranslationEngine):
     # --------------------------------------------------------------
     def is_ready(self) -> bool:
         with self._lock:
-            return self._loaded and self._model is not None
+            return self._enabled and self._loaded and self._model is not None
+
+    # --------------------------------------------------------------
+    # Controle de ativação (habilitado/desabilitado pelo usuário)
+    # --------------------------------------------------------------
+    def is_enabled(self) -> bool:
+        """Retorna se a IA Local está habilitada pelo usuário."""
+        return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Habilita ou desabilita a IA Local."""
+        self._enabled = bool(enabled)
+        # Se desabilitando, libera o modelo da RAM quando seguro
+        if not self._enabled:
+            self.unload()
+        self.logger.info(
+            f"IA Local: {'habilitada' if self._enabled else 'desabilitada'} pelo usuário."
+        )
+
+    # --------------------------------------------------------------
+    # Caminho customizado do modelo (qualquer disco)
+    # --------------------------------------------------------------
+    def set_custom_model_path(self, path: Optional[str]) -> None:
+        """Define o caminho customizado da pasta do modelo."""
+        self._custom_model_path = path
+        self.logger.info(
+            f"IA Local: caminho customizado do modelo = {path or 'padrão'}"
+        )
+
+    def get_custom_model_path(self) -> Optional[str]:
+        """Retorna o caminho customizado do modelo."""
+        return self._custom_model_path
+
+    def is_installed_custom(self) -> bool:
+        """Verifica se o modelo está instalado no caminho customizado."""
+        if self._custom_model_path:
+            return self.model_manager.is_installed_custom(self._custom_model_path)
+        return self.model_manager.is_installed(
+            self._model_id or "m2m100_418m_int8"
+        )
+
+    def get_model_path(self) -> Optional[Path]:
+        """Retorna o caminho válido do modelo (customizado ou padrão)."""
+        if self._custom_model_path:
+            return self.model_manager.model_path_custom(self._custom_model_path)
+        return self.model_manager.model_path(
+            self._model_id or "m2m100_418m_int8"
+        )
 
     def load(self) -> bool:
         """
         Carrega o modelo CTranslate2 sob demanda.
         Retorna True se carregou com sucesso.
         """
+        if not self._enabled:
+            self._load_error = "IA Local está desabilitada pelo usuário."
+            self.logger.warning(self._load_error)
+            return False
+
         with self._lock:
             if self._loaded and self._model is not None:
                 return True
 
-            model_id = self._model_id or "m2m100_418m_int8"
-            model_path = self.model_manager.model_path(model_id)
-
+            model_path = self.get_model_path()
             if model_path is None:
+                model_id = self._model_id or "m2m100_418m_int8"
                 self._load_error = (
-                    f"Modelo '{model_id}' não instalado. "
-                    "Use o gerenciador de modelos para baixá-lo primeiro."
+                    f"Modelo '{model_id}' não encontrado. "
+                    "Instale o modelo primeiro ou informe um caminho válido."
                 )
                 self.logger.error(self._load_error)
                 return False
@@ -197,7 +255,7 @@ class LocalAIEngine(TranslationEngine):
                 self._load_error = None
                 self.stats["load_time_seconds"] = round(time.time() - start, 2)
                 self.logger.info(
-                    f"IA Local: modelo '{model_id}' carregado em "
+                    f"IA Local: modelo carregado em "
                     f"{self.stats['load_time_seconds']}s "
                     f"(device={self._device}, compute={self._compute_type})"
                 )
@@ -441,6 +499,8 @@ class LocalAIEngine(TranslationEngine):
             "batch_size": self._batch_size,
             "source_language": self._source_language,
             "target_language": self._target_language,
+            "enabled": self._enabled,
+            "custom_model_path": self._custom_model_path,
         }
 
     def set_config(self, config: Dict[str, Any]) -> None:
@@ -455,6 +515,8 @@ class LocalAIEngine(TranslationEngine):
             self._batch_size = MAX_BATCH_SIZE
         self._source_language = config.get("source_language", "auto")
         self._target_language = config.get("target_language", "pt")
+        self._enabled = bool(config.get("enabled", False))
+        self._custom_model_path = config.get("custom_model_path")
 
     # --------------------------------------------------------------
     # Estatísticas / diagnóstico
