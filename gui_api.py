@@ -1447,6 +1447,8 @@ class Api:
                 raise RuntimeError(result["error"])
             return {"removed": True, "model_id": model_id}
 
+        return self._wrap(_remove, lock=False)
+
     # ===================================================
     # IA Local - configuração persistente (habilitado, caminho)
     # ===================================================
