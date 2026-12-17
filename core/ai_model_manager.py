@@ -1,14 +1,16 @@
 """
 core/ai_model_manager.py
 
-Gerenciamento de modelos de tradução locais (offline).
+Gerenciamento de modelos de tradução locais (offline) para o TranslateVN.
 
 Responsabilidades:
-  - Listar modelos disponíveis para download (catálogo estático).
+  - Listar modelos disponíveis para download (catálogo estático + busca dinâmica no Hugging Face).
   - Listar modelos já instalados localmente.
   - Baixar um modelo (sob demanda, apenas quando o usuário solicitar).
   - Atualizar / remover modelos instalados.
   - Reportar progresso de download via callback.
+  - Validar integridade e compatibilidade de modelos.
+  - Classificar modelos em 4 categorias de compatibilidade.
 
 NÃO faz download automático. O usuário deve escolher quando baixar.
 """
@@ -20,6 +22,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -43,6 +46,8 @@ class ModelEntry:
         ct2_converted: bool = True, # se já está convertido p/ CTranslate2
         installed: bool = False,
         local_path: Optional[Path] = None,
+        compatibility: str = "untested",  # tested | untested | incompatible | no_adapter
+        compatibility_reason: str = "",
     ):
         self.model_id = model_id
         self.name = name
@@ -55,6 +60,8 @@ class ModelEntry:
         self.ct2_converted = ct2_converted
         self.installed = installed
         self.local_path = local_path
+        self.compatibility = compatibility
+        self.compatibility_reason = compatibility_reason
 
     def to_dict(self) -> Dict:
         return {
@@ -69,6 +76,8 @@ class ModelEntry:
             "ct2_converted": self.ct2_converted,
             "installed": self.installed,
             "local_path": str(self.local_path) if self.local_path else None,
+            "compatibility": self.compatibility,
+            "compatibility_reason": self.compatibility_reason,
         }
 
 
@@ -79,10 +88,35 @@ class AIModelManager:
     O catálogo de modelos disponíveis é estático (não consulta a rede
     sem que o usuário peça). Downloads só ocorrem quando explicitamente
     solicitados via download_model().
+
+    Categorias de compatibilidade:
+      - "tested": modelo foi baixado, convertido e validado neste ambiente.
+      - "untested": atende aos critérios técnicos mas não foi testado.
+      - "incompatible": falha em algum critério técnico.
+      - "no_adapter": família de modelo sem adaptador de conversão implementado.
     """
 
+    # Critérios técnicos de compatibilidade para execução local em CTranslate2.
+    # Arquiteturas conhecidas como conversíveis pelo ct2-transformers-converter.
+    CT2_COMPATIBLE_ARCHITECTURES = {
+        "M2M100",
+        "NLLB",
+        "T5",
+        "MT5",
+        "MBART",
+        "BART",
+    }
+
+    # Famílias sem adaptador de conversão implementado no TranslateVN.
+    NO_ADAPTER_FAMILIES = {
+        "Llama",
+        "Mistral",
+        "Gemma",
+        "Qwen",
+    }
+
     # Catálogo de modelos suportados. Somente modelos com licença
-    # permissiva (MIT/Apache-2.0) e compatíveis com CTranslate2.
+    # permissiva (MIT/Apache-2.0/BSD) e compatíveis com CTranslate2.
     CATALOG: Dict[str, ModelEntry] = {
         "m2m100_418m_int8": ModelEntry(
             model_id="m2m100_418m_int8",
@@ -91,13 +125,15 @@ class AIModelManager:
             languages=[
                 "en", "pt", "es", "fr", "de", "it", "ja", "ko", "zh",
                 "ar", "hi", "ru", "tr", "pl", "uk", "vi", "th", "id",
-                # ... 100 idiomas ao todo (ver M2M100 language list)
+                # ... 101 idiomas ao todo (ver M2M100 language list)
             ],
-            size_mb=1600,           # ~1.6 GB float32, INT8 reduz para ~800 MB
+            size_mb=2000,           # ~2 GB para pytorch_model.bin (download seletivo)
             ram_mb_estimate=900,    # estimativa: pesos INT8 + tokenizer + runtime
             license="MIT",
             filename="m2m100_418m_ct2_int8",
             ct2_converted=True,
+            compatibility="untested",
+            compatibility_reason="Modelo de referência. Não testado neste ambiente.",
         ),
     }
 
@@ -137,6 +173,7 @@ class AIModelManager:
         self._download_lock = threading.Lock()
         self._cancel_flags: Dict[str, threading.Event] = {}
         self._download_progress: Dict[str, Dict] = {}
+        self._conversion_processes: Dict[str, subprocess.Popen] = {}
 
     # --------------------------------------------------------------
     # Unidades de disco disponíveis (Windows)
@@ -182,7 +219,7 @@ class AIModelManager:
         # Verifica arquivos essenciais do CTranslate2
         model_bin = path / "model.bin"
         config_json = path / "config.json"
-        vocab = list(path.glob("*.txt")) + list(path.glob("*.model"))
+        vocab = list(path.glob("*.txt")) + list(path.glob("*.model")) + list(path.glob("*.json"))
 
         missing = []
         if not model_bin.exists():
@@ -214,9 +251,6 @@ class AIModelManager:
                 "error": f"config.json inválido: {exc}",
             }
 
-    # --------------------------------------------------------------
-    # Modelo instalado em caminho customizado
-    # --------------------------------------------------------------
     def is_installed_custom(self, model_path: str) -> bool:
         """Verifica se um modelo válido existe no caminho informado."""
         result = self.validate_model(model_path)
@@ -254,6 +288,8 @@ class AIModelManager:
                     ct2_converted=entry.ct2_converted,
                     installed=True,
                     local_path=model_path,
+                    compatibility=entry.compatibility,
+                    compatibility_reason=entry.compatibility_reason,
                 )
                 installed.append(entry_copy)
         return installed
@@ -272,6 +308,141 @@ class AIModelManager:
         return path if path.exists() else None
 
     # --------------------------------------------------------------
+    # Busca dinâmica no Hugging Face
+    # --------------------------------------------------------------
+    def search_hf_models(
+        self,
+        search: Optional[str] = None,
+        author: Optional[str] = None,
+        task: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict]:
+        """
+        Busca modelos no Hugging Face Hub API.
+        Retorna lista de dicionários com metadados básicos.
+        Não baixa nada. Apenas consulta metadados públicos.
+        """
+        try:
+            from huggingface_hub import HfApi
+        except Exception:
+            self.logger.error("huggingface_hub não instalado.")
+            return []
+
+        try:
+            api = HfApi()
+            models = api.list_models(
+                search=search,
+                author=author,
+                task=task,
+                limit=limit,
+            )
+            results = []
+            for m in models:
+                results.append({
+                    "model_id": m.modelId if hasattr(m, "modelId") else str(m),
+                    "author": getattr(m, "author", ""),
+                    "task": getattr(m, "pipeline_tag", ""),
+                    "downloads": getattr(m, "downloads", 0),
+                    "likes": getattr(m, "likes", 0),
+                    "tags": getattr(m, "tags", []),
+                })
+            return results
+        except Exception as exc:
+            self.logger.error(f"Falha ao buscar modelos no Hugging Face: {exc}")
+            return []
+
+    def classify_compatibility(self, model_info: Dict) -> Dict:
+        """
+        Classifica um modelo do Hugging Face em uma das 4 categorias:
+        - tested: já baixado, convertido e validado neste ambiente.
+        - untested: atende aos critérios técnicos mas não testado.
+        - incompatible: falha em algum critério técnico.
+        - no_adapter: família sem adaptador de conversão implementado.
+
+        Retorna dict com 'compatibility' e 'compatibility_reason'.
+        """
+        model_id = model_info.get("model_id", "")
+        tags = model_info.get("tags", [])
+        task = model_info.get("task", "")
+
+        # Verifica se é um modelo já testado no catálogo
+        if model_id in self.CATALOG:
+            entry = self.CATALOG[model_id]
+            return {
+                "compatibility": entry.compatibility,
+                "compatibility_reason": entry.compatibility_reason,
+            }
+
+        # Verifica se a família tem adaptador
+        family = self._infer_model_family(model_id, tags)
+        if family in self.NO_ADAPTER_FAMILIES:
+            return {
+                "compatibility": "no_adapter",
+                "compatibility_reason": (
+                    f"Família '{family}' sem adaptador de conversão CTranslate2 implementado."
+                ),
+            }
+
+        # Verifica arquitetura compatível
+        arch = self._infer_architecture(tags, task, model_id)
+        if arch not in self.CT2_COMPATIBLE_ARCHITECTURES:
+            return {
+                "compatibility": "incompatible",
+                "compatibility_reason": (
+                    f"Arquitetura '{arch}' não é compatível com CTranslate2 INT8 "
+                    f"para execução local em CPU dentro do limite de 2 GB."
+                ),
+            }
+
+        # Verifica se tem tokenizer/arquivos esperados (baseado nas tags)
+        if not self._has_tokenizer_indicators(tags):
+            return {
+                "compatibility": "incompatible",
+                "compatibility_reason": (
+                    "Não foram encontrados indícios de tokenizer compatível "
+                    "(SentencePiece, BPE, WordPiece ou WordLevel)."
+                ),
+            }
+
+        # Atende aos critérios técnicos mas não foi testado
+        return {
+            "compatibility": "untested",
+            "compatibility_reason": (
+                "Atende aos critérios técnicos de compatibilidade, "
+                "mas não foi baixado, convertido e validado neste ambiente."
+            ),
+        }
+
+    def _infer_model_family(self, model_id: str, tags: List[str]) -> str:
+        """Infere a família do modelo a partir do ID e tags."""
+        model_id_lower = model_id.lower()
+        for family in self.NO_ADAPTER_FAMILIES:
+            if family.lower() in model_id_lower:
+                return family
+        for tag in tags:
+            tag_lower = tag.lower()
+            for family in self.NO_ADAPTER_FAMILIES:
+                if family.lower() in tag_lower:
+                    return family
+        return "unknown"
+
+    def _infer_architecture(self, tags: List[str], task: str, model_id: str = "") -> str:
+        """Infere a arquitetura a partir das tags, tarefa e ID do modelo."""
+        tags_joined = " ".join(tags).lower() + " " + task.lower() + " " + model_id.lower()
+        for arch in self.CT2_COMPATIBLE_ARCHITECTURES:
+            if arch.lower() in tags_joined:
+                return arch
+        return "unknown"
+
+    def _has_tokenizer_indicators(self, tags: List[str]) -> bool:
+        """Verifica se há indícios de tokenizer compatível."""
+        tags_joined = " ".join(tags).lower()
+        for indicator in ["sentencepiece", "bpe", "wordpiece", "wordlevel", "tokenizer"]:
+            if indicator in tags_joined:
+                return True
+        return False
+
+    # --------------------------------------------------------------
     # Download (sob demanda do usuário)
     # --------------------------------------------------------------
     def download_model(
@@ -280,6 +451,8 @@ class AIModelManager:
         progress_callback: Optional[Callable[[int, int], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         target_dir_override: Optional[str] = None,
+        allow_patterns: Optional[List[str]] = None,
+        revision: Optional[str] = None,
     ) -> Dict:
         """
         Baixa um modelo do Hugging Face para a pasta local.
@@ -288,6 +461,9 @@ class AIModelManager:
 
         Se target_dir_override for informado, baixa para esse caminho
         em vez do padrão (self.models_dir / filename).
+
+        Se allow_patterns for informado, baixa apenas arquivos que
+        correspondem aos padrões (download seletivo).
         """
         entry = self.CATALOG.get(model_id)
         if entry is None:
@@ -356,14 +532,10 @@ class AIModelManager:
                 repo_id=entry.repo_id,
                 local_dir=str(target_dir),
                 local_dir_use_symlinks=False,
-                ignore_patterns=["*.bin", "*.ot", "*.safetensors"],
+                allow_patterns=allow_patterns,
+                revision=revision,
+                ignore_patterns=None if allow_patterns else ["*.bin", "*.ot", "*.safetensors"],
             )
-            return {
-                "ok": True,
-                "error": None,
-                "model_path": str(target_dir),
-                "already_installed": False,
-            }
         except Exception as exc:
             self.logger.error(f"Falha ao baixar modelo {model_id}: {exc}")
             return {"ok": False, "error": str(exc)}
@@ -371,10 +543,43 @@ class AIModelManager:
             self._cancel_flags.pop(model_id, None)
             self._download_progress.pop(model_id, None)
 
+        # Após o download, valida integridade
+        validation = self.validate_model(str(target_dir))
+        if not validation["ok"]:
+            return {
+                "ok": False,
+                "error": f"Download concluído mas validação falhou: {validation['error']}",
+            }
+
+        return {
+            "ok": True,
+            "error": None,
+            "model_path": str(target_dir),
+            "already_installed": False,
+            "validation": validation,
+        }
+
     def cancel_download(self, model_id: str) -> bool:
+        """Solicita cancelamento do download de um modelo."""
         ev = self._cancel_flags.get(model_id)
         if ev:
             ev.set()
+            return True
+        return False
+
+    def cancel_conversion(self, model_id: str) -> bool:
+        """Cancela um processo de conversão em andamento."""
+        proc = self._conversion_processes.get(model_id)
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            self._conversion_processes.pop(model_id, None)
             return True
         return False
 
