@@ -197,6 +197,14 @@ O TranslateVN agora suporta três motores de tradução, intercambiáveis via in
 - **Limite de RAM:** máximo 2 GB (modelo + tokenizer + runtime + buffers)
 - **Funcionamento:** completamente offline após o download do modelo
 - **Gerenciamento:** o usuário escolhe quando baixar, atualizar ou remover cada modelo (sem download automático)
+- **Local de instalação:** o usuário escolhe qualquer pasta em qualquer disco (C:, D:, E:, etc.) via seletor nativo do Windows. O caminho é salvo nas configurações persistentes.
+- **Controle de ativação:** a IA Local pode ser habilitada/desabilitada pelo usuário. Quando desabilitada, o modelo não é carregado e a RAM é liberada, mas os arquivos permanecem no disco.
+
+### Contexto narrativo e glossário (especialização Visual Novel)
+M2M100 é um modelo de tradução neural, não instruído, portanto não segue system prompts. Para mitigar isso, o motor local aplica:
+- **Proteção de termos:** glossário personalizado aplicado por substituição protegida (termo → placeholder → tradução → restauração), preservando nomes próprios e terminologia recorrente.
+- **Proteção Ren'Py:** tags `{b}`, `{/b}`, `{size=+2}`, `{color=#ffffff}`, interpolações `[player_name]`, variáveis `$ variável`, quebras de linha `\n` e aspas escapadas são protegidas antes da tradução e restauradas depois.
+- **Pares prioritários:** validação focada em japonês → português, inglês → português e chinês → português.
 
 ### 3. IA por API (Online)
 - **Provedores suportados:** OpenAI, Google Gemini, DeepSeek, OpenRouter e qualquer endpoint compatível com API OpenAI
