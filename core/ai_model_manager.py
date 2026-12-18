@@ -959,9 +959,11 @@ class AIModelManager:
         Retorna dict com ok, error, model_path (caminho do diretório temporário),
         converted_model_validated.
         """
-        entry = self.CATALOG.get(model_id)
-        if entry is None:
-            return {"ok": False, "error": f"Modelo não encontrado no catálogo: {model_id}"}
+        is_custom = model_id.startswith("custom:")
+        if not is_custom:
+            entry = self.CATALOG.get(model_id)
+            if entry is None:
+                return {"ok": False, "error": f"Modelo não encontrado no catálogo: {model_id}"}
 
         src = Path(source_dir)
         if not src.exists() or not src.is_dir():
@@ -987,8 +989,11 @@ class AIModelManager:
         conv_parent.mkdir(parents=True, exist_ok=True)
 
         # Diretório temporário para a conversão (não grava diretamente no destino final)
+        safe_model_id = model_id.replace("/", "_").replace("\\", "_")
         temp_conv_dir = Path(
-            tempfile.mkdtemp(prefix=f"translatevn_conv_{model_id}_", dir=str(conv_parent))
+            tempfile.mkdtemp(
+                prefix=f"translatevn_conv_{safe_model_id}_", dir=str(conv_parent)
+            )
         )
         self._temp_conversion_dirs[model_id] = temp_conv_dir
 
@@ -1097,7 +1102,8 @@ class AIModelManager:
                 }
 
             # Marca como convertido no catálogo (o caminho real será definido no install_model_complete)
-            entry.ct2_converted = True
+            if not is_custom:
+                entry.ct2_converted = True
             return {
                 "ok": True,
                 "error": None,
@@ -1164,9 +1170,10 @@ class AIModelManager:
         # Verifica se a instalação existente é válida ou não
         is_valid = self.validate_model(str(final_dir))["ok"]
 
+        safe_model_id = model_id.replace("/", "_").replace("\\", "_").replace(":", "_")
         backup_dir = Path(
             tempfile.mkdtemp(
-                prefix=f"translatevn_backup_{model_id}_",
+                prefix=f"translatevn_backup_{safe_model_id}_",
                 dir=str(final_dir.parent),
             )
         )
@@ -1574,8 +1581,11 @@ class AIModelManager:
             atomic = False
         else:
             ref_dir = self.models_dir
+            safe_repo = repo_id.replace("/", "_").replace("\\", "_")
             download_dir = Path(
-                tempfile.mkdtemp(prefix=f"translatevn_dl_custom_{repo_id}_", dir=str(ref_dir))
+                tempfile.mkdtemp(
+                    prefix=f"translatevn_dl_custom_{safe_repo}_", dir=str(ref_dir)
+                )
             )
             self._temp_dirs[f"custom:{repo_id}"] = download_dir
             atomic = True
@@ -1843,8 +1853,11 @@ class AIModelManager:
                     "converted_model_validated": True,
                 }
 
+        safe_repo = repo_id.replace("/", "_").replace("\\", "_")
         staging_dir = Path(
-            tempfile.mkdtemp(prefix=f"translatevn_stage_custom_{repo_id}_", dir=str(final_dir.parent))
+            tempfile.mkdtemp(
+                prefix=f"translatevn_stage_custom_{safe_repo}_", dir=str(final_dir.parent)
+            )
         )
 
         # Busca hashes esperados da fonte confiável (se disponível)
