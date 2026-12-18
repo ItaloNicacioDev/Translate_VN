@@ -1837,25 +1837,19 @@ class Api:
     }
 
     // ---------- Navegacao dentro do Hugging Face (somente HF, nao toca no TranslateVN) ----------
-    var KEY_PAGE = 'tvn_hf_page';
     function getPage(){
       try{
-        var saved = sessionStorage.getItem(KEY_PAGE);
-        var n = parseInt(saved, 10);
-        if (!isNaN(n) && n >= 1) return n;
+        // Fonte da verdade: o parametro ?p=N na URL atual do Hugging Face.
+        // Nao usamos sessionStorage porque ele persiste entre recarregamentos
+        // e faria o contador pular paginas (ex: ir direto para a pagina 3).
         var p = new URLSearchParams(window.location.search).get('p');
-        var m = parseInt(p, 10);
-        return isNaN(m) || m < 1 ? 1 : m;
+        var n = parseInt(p, 10);
+        return isNaN(n) || n < 1 ? 1 : n;
       }catch(e){ return 1; }
-    }
-
-    function setPage(n){
-      try{ sessionStorage.setItem(KEY_PAGE, String(n)); }catch(e){}
     }
 
     function navigateToPageViaPython(n){
       if(n < 1) n = 1;
-      setPage(n);
       try{
         showStatus('Pagina ' + n + ' do Hugging Face', 1000);
         // Navega via Python para que o WebView2 recarregue a pagina e o
