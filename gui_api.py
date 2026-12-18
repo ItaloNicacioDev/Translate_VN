@@ -1745,6 +1745,21 @@ class Api:
             try:
                 window.load_url("https://huggingface.co/models")
                 self._hf_browser_active = True
+                # Barra de navegação própria do TranslateVN, sobreposta ao
+                # conteúdo do Hugging Face. O WebView2 da pywebview ocupa
+                # toda a área cliente da janela, então a única forma de
+                # manter um controle do app visível acima do site oficial
+                # (sem janela secundária, sem iframe e sem recriar a janela)
+                # é injetar essa barra no documento carregado, via evaluate_js.
+                # O site oficial é carregado inalterado; apenas adicionamos
+                # um overlay próprio da TranslateVN.
+                try:
+                    self._inject_hf_toolbar(window)
+                except Exception as inject_exc:
+                    self.logger.warning(
+                        "Falha ao injetar barra do TranslateVN no Hugging Face: %s",
+                        inject_exc,
+                    )
                 return {"ok": True, "url": "https://huggingface.co/models"}
             except Exception as exc:
                 self.logger.error(f"Falha ao carregar Hugging Face: {exc}")
@@ -1752,6 +1767,59 @@ class Api:
                 return {"ok": False, "error": str(exc)}
 
         return self._wrap(_load, lock=False)
+
+    def _inject_hf_toolbar(self, window):
+        """Injeta uma barra de navegação própria do TranslateVN no topo do
+        documento do Hugging Face (carregado via load_url).
+
+        O WebView2 da pywebview ocupa toda a área cliente da janela nativa,
+        então não há como reservar uma faixa superior com HTML/CSS local:
+        o documento do Hugging Face é o que preenche a janela. Por isso a
+        barra é injetada via evaluate_js no próprio documento carregado,
+        ficando visível acima do conteúdo do Hugging Face. O site oficial
+        é carregado diretamente e sem alterações; só adicionamos um overlay
+        próprio da TranslateVN."""
+        js = r"""
+(function tvnHFToolbar(){
+  var id = 'tvn-hf-toolbar';
+  function create(){
+    if (document.getElementById(id)) { return; }
+    if (!document.body || !document.documentElement) { setTimeout(create, 40); return; }
+    var bar = document.createElement('div');
+    bar.id = id;
+    bar.setAttribute('aria-label', 'Navegacao TranslateVN');
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:9px 12px;background:#1B1730;border:1px solid #332C55;border-bottom:none;border-radius:0 0 10px 10px;box-shadow:0 4px 16px rgba(0,0,0,0.45);font-family:Manrope,sans-serif;font-size:12.5px;color:#F1EEFB;';
+    function btn(label, css, onclick){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'border:1px solid #332C55;background:#191531;color:#F1EEFB;padding:6px 10px;border-radius:8px;cursor:pointer;font-family:Manrope,sans-serif;font-size:12.5px;font-weight:600;' + (css ? ';' + css : '');
+      b.onclick = onclick;
+      b.onmouseenter = function(){ this.style.borderColor = '#9C8FFF;'; };
+      b.onmouseleave = function(){ this.style.borderColor = '#332C55;'; };
+      bar.appendChild(b);
+    }
+    btn('\u2190 Voltar ao TranslateVN', 'background:#3A3568;color:#9C8FFF;border-color:#9C8FFF;', function(){
+      var attempt = function(){
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_translatevn_ui === 'function'){
+          window.pywebview.api.load_translatevn_ui();
+        } else {
+          setTimeout(attempt, 60);
+        }
+      };
+      attempt();
+    });
+    btn('\u2190 P\u00e1gina anterior', '', function(){ try{ history.back(); }catch(e){} });
+    btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){ try{ history.forward(); }catch(e){} });
+    btn('\u21BB Atualizar', '', function(){ try{ location.reload(); }catch(e){} });
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+  function ensure(){ create(); setTimeout(ensure, 1500); }
+  if (document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', function(){ ensure(); }); }
+  else { ensure(); }
+})();
+"""
+        window.evaluate_js(js)
 
     def load_translatevn_ui(self):
         """Recarrega a interface local do TranslateVN na mesma janela.
@@ -1770,6 +1838,19 @@ class Api:
                 return {"ok": False, "error": "HTML local não armazenado."}
             try:
                 window.load_html(html)
+                # Restaura a navegação para a tela de provedores (de onde o
+                # usuário abriu "Explorar Modelos"). 'nav' só existe no HTML
+                # local, que está sendo (re)carregado, então o script polla
+                # até ela estar definida.
+                try:
+                    window.evaluate_js(
+                        "(function tryNav(){"
+                        "if(typeof nav==='function'){nav('providers');}"
+                        "else{setTimeout(tryNav,50);}"
+                        "})();"
+                    )
+                except Exception:
+                    pass
                 return {"ok": True}
             except Exception as exc:
                 self.logger.error(f"Falha ao recarregar UI do TranslateVN: {exc}")
