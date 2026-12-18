@@ -1784,23 +1784,62 @@ class Api:
         js = r"""
 (function tvnHFToolbar(){
   var id = 'tvn-hf-toolbar';
+  var statusId = 'tvn-hf-status';
+  function $ (sel){ return document.querySelector(sel); }
   function create(){
     if (document.getElementById(id)) { return; }
     if (!document.body || !document.documentElement) { setTimeout(create, 40); return; }
+
+    // Barra fixa no topo, acima do conteudo do Hugging Face.
     var bar = document.createElement('div');
     bar.id = id;
     bar.setAttribute('aria-label', 'Navegacao TranslateVN');
     bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:9px 12px;background:#1B1730;border:1px solid #332C55;border-bottom:none;border-radius:0 0 10px 10px;box-shadow:0 4px 16px rgba(0,0,0,0.45);font-family:Manrope,sans-serif;font-size:12.5px;color:#F1EEFB;';
-    function btn(label, css, onclick){
+
+    // Pequeno feedback de status abaixo da barra.
+    var status = document.createElement('div');
+    status.id = statusId;
+    status.style.cssText = 'position:fixed;top:36px;left:0;right:0;z-index:2147483646;padding:6px 12px;font-family:Manrope,sans-serif;font-size:11px;color:#948FB8;display:none;pointer-events:none;';
+    document.body.insertBefore(status, document.body.firstChild);
+
+    function showStatus(msg, ms){
+      status.textContent = msg;
+      status.style.display = 'block';
+      if(ms){ setTimeout(function(){ status.style.display = 'none'; }, ms); }
+    }
+
+    function setEnabled(btn, enabled){
+      btn.disabled = !enabled;
+      btn.style.opacity = enabled ? '1' : '0.45';
+      btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
+    }
+
+    function refreshHistoryState(){
+      try{
+        var backBtn = $('#btnHfBack');
+        var fwdBtn = $('#btnHfForward');
+        if(backBtn) setEnabled(backBtn, history.length > 1);
+        if(fwdBtn) setEnabled(fwdBtn, false); // nao da pra saber frente confiavelmente
+      }catch(e){}
+    }
+
+    function btn(label, css, onclick, idName){
       var b = document.createElement('button');
       b.type = 'button';
       b.textContent = label;
+      if(idName) b.id = idName;
       b.style.cssText = 'border:1px solid #332C55;background:#191531;color:#F1EEFB;padding:6px 10px;border-radius:8px;cursor:pointer;font-family:Manrope,sans-serif;font-size:12.5px;font-weight:600;' + (css ? ';' + css : '');
-      b.onclick = onclick;
+      b.onclick = function(ev){
+        ev.preventDefault();
+        ev.stopPropagation();
+        try{ onclick(); }catch(err){ showStatus('Erro: ' + (err && err.message ? err.message : String(err)), 2500); }
+      };
       b.onmouseenter = function(){ this.style.borderColor = '#9C8FFF;'; };
       b.onmouseleave = function(){ this.style.borderColor = '#332C55;'; };
       bar.appendChild(b);
+      return b;
     }
+
     btn('\u2190 Voltar ao TranslateVN', 'background:#3A3568;color:#9C8FFF;border-color:#9C8FFF;', function(){
       var attempt = function(){
         if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_translatevn_ui === 'function'){
@@ -1810,12 +1849,32 @@ class Api:
         }
       };
       attempt();
-    });
-    btn('\u2190 P\u00e1gina anterior', '', function(){ try{ history.back(); }catch(e){} });
-    btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){ try{ history.forward(); }catch(e){} });
-    btn('\u21BB Atualizar', '', function(){ try{ location.reload(); }catch(e){} });
+    }, 'btnHfReturn');
+
+    var btnBack = btn('\u2190 P\u00e1gina anterior', '', function(){
+      history.back();
+      showStatus('Voltando p\u00e1gina...', 1200);
+    }, 'btnHfBack');
+
+    var btnFwd = btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){
+      history.forward();
+      showStatus('Avan\u00e7ando p\u00e1gina...', 1200);
+    }, 'btnHfForward');
+
+    btn('\u21BB Atualizar', '', function(){
+      showStatus('Atualizando p\u00e1gina...', 1200);
+      try{ location.reload(); }catch(e){
+        try{ window.location.href = window.location.href; }catch(e2){ showStatus('N\u00e3o foi poss\u00edvel atualizar.', 2500); }
+      }
+    }, 'btnHfRefresh');
+
     document.body.insertBefore(bar, document.body.firstChild);
+
+    refreshHistoryState();
+    window.addEventListener('popstate', refreshHistoryState);
+    window.addEventListener('navigate', refreshHistoryState);
   }
+
   function ensure(){ create(); setTimeout(ensure, 1500); }
   if (document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', function(){ ensure(); }); }
   else { ensure(); }
