@@ -1733,10 +1733,12 @@ class Api:
         """Carrega o site oficial do Hugging Face na janela principal do TranslateVN.
 
         Usa load_url() para navegar para https://huggingface.co/models dentro
-        da mesma janela pywebview. A barra de navegacao do TranslateVN permanece
-        visível acima da área de conteúdo (implementada em HTML/CSS na UI).
-        Quando o navegador HF está ativo, o contexto JS da janela principal
-        é substituído pela página externa, então evaluate_js não é usado.
+        da mesma janela pywebview. Como o WebView2 ocupa toda a área cliente
+        da janela, uma barra de navegação própria do TranslateVN é injetada
+        via evaluate_js no documento carregado, ficando visível acima do
+        conteúdo do Hugging Face (sem janela secundária, sem iframe e sem
+        recriar a janela). Quando o navegador HF está ativo, o contexto JS
+        da janela principal é substituído pela página externa.
         """
         def _load():
             window = self._window_getter() if self._window_getter else None
