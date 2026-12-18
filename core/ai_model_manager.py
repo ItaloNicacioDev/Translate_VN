@@ -31,6 +31,8 @@ import shutil
 import subprocess
 import threading
 import tempfile
+import re
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 import requests
@@ -197,6 +199,12 @@ class AIModelManager:
         self._temp_dirs: Dict[str, Path] = {}
         self._temp_conversion_dirs: Dict[str, Path] = {}
         self._backup_dirs: Dict[str, Path] = {}
+
+    # --------------------------------------------------------------
+    # Modelos custom do Hugging Face (repo_id arbitrário, não no CATALOG)
+    # --------------------------------------------------------------
+    self.custom_models_file = self.models_dir / "custom_models.json"
+    self._custom_models: Dict[str, dict] = {}
 
     # --------------------------------------------------------------
     # Unidades de disco disponíveis (Windows)
