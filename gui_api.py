@@ -1788,37 +1788,7 @@ class Api:
   var id = 'tvn-hf-toolbar';
   var statusId = 'tvn-hf-status';
   var pageId = 'tvn-hf-page';
-  var observer = null;
   function $ (sel){ return document.querySelector(sel); }
-
-  // Recria a barra quando o DOM mudar (o Hugging Face e SPA e recria o body).
-  function startObserver(){
-    if (observer) { return; }
-    observer = new MutationObserver(function(mutations){
-      var needsBar = !document.getElementById(id);
-      var needsStatus = !document.getElementById(statusId);
-      if (needsBar || needsStatus){
-        // Aguarda o body estar disponível e recria.
-        setTimeout(createIfMissing, 50);
-      }
-    });
-    try{
-      observer.observe(document.documentElement || document, { childList: true, subtree: true });
-    }catch(e){}
-  }
-
-  function stopObserver(){
-    if (observer){
-      try{ observer.disconnect(); }catch(e){}
-      observer = null;
-    }
-  }
-
-  function createIfMissing(){
-    if (document.getElementById(id)) { return; }
-    if (!document.body || !document.documentElement) { setTimeout(createIfMissing, 40); return; }
-    create();
-  }
 
   function create(){
     if (document.getElementById(id)) { return; }
@@ -1867,21 +1837,39 @@ class Api:
     }
 
     // ---------- Navegacao dentro do Hugging Face (somente HF, nao toca no TranslateVN) ----------
+    var KEY_PAGE = 'tvn_hf_page';
     function getPage(){
       try{
+        var saved = sessionStorage.getItem(KEY_PAGE);
+        var n = parseInt(saved, 10);
+        if (!isNaN(n) && n >= 1) return n;
         var p = new URLSearchParams(window.location.search).get('p');
-        var n = parseInt(p, 10);
-        return isNaN(n) || n < 1 ? 1 : n;
+        var m = parseInt(p, 10);
+        return isNaN(m) || m < 1 ? 1 : m;
       }catch(e){ return 1; }
     }
 
-    function navigateToPage(n){
+    function setPage(n){
+      try{ sessionStorage.setItem(KEY_PAGE, String(n)); }catch(e){}
+    }
+
+    function navigateToPageViaPython(n){
       if(n < 1) n = 1;
+      setPage(n);
       try{
-        var url = new URL(window.location.href);
-        url.searchParams.set('p', String(n));
-        window.location.href = url.toString();
         showStatus('Pagina ' + n + ' do Hugging Face', 1000);
+        // Navega via Python para que o WebView2 recarregue a pagina e o
+        // Python re-injeite a barra do TranslateVN apos o carregamento,
+        // evitando que a barra suma ao mudar de pagina.
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
+          var url = new URL(window.location.href);
+          url.searchParams.set('p', String(n));
+          window.pywebview.api.load_huggingface_models(url.toString());
+        } else {
+          var url = new URL(window.location.href);
+          url.searchParams.set('p', String(n));
+          window.location.href = url.toString();
+        }
       }catch(e){
         showStatus('Nao foi possivel navegar para a pagina ' + n, 2500);
       }
@@ -1926,12 +1914,12 @@ class Api:
 
     var btnBack = btn('\u2190 P\u00e1gina anterior', '', function(){
       // Navega so dentro do Hugging Face (pagina anterior). Nao afeta o TranslateVN.
-      navigateToPage(getPage() - 1);
+      navigateToPageViaPython(getPage() - 1);
     }, 'btnHfBack');
 
     var btnFwd = btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){
       // Navega so dentro do Hugging Face (proxima pagina). Nao afeta o TranslateVN.
-      navigateToPage(getPage() + 1);
+      navigateToPageViaPython(getPage() + 1);
     }, 'btnHfForward');
 
     btn('\u21BB Atualizar', '', function(){
@@ -1950,24 +1938,19 @@ class Api:
     document.body.insertBefore(bar, document.body.firstChild);
 
     refreshPageState();
-    updatePageLabel();
-    startObserver();
 
-    // Re-afericao periodica leve por segurança.
+    // Re-afericao periodica leve por seguranca (recria a barra se sumir apos navegacao no HF).
     setInterval(function(){
-      if (!document.getElementById(id)) { createIfMissing(); }
+      if (!document.getElementById(id)) { create(); }
       else { refreshPageState(); }
-    }, 600);
+    }, 500);
   }
 
-  function init(){
-    if (document.readyState === 'loading'){
-      document.addEventListener('DOMContentLoaded', function(){ createIfMissing(); });
-    } else {
-      createIfMissing();
-    }
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', create);
+  } else {
+    create();
   }
-  init();
 })();
 """
         window.evaluate_js(js)
