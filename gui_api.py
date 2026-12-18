@@ -1852,19 +1852,33 @@ class Api:
     }, 'btnHfReturn');
 
     var btnBack = btn('\u2190 P\u00e1gina anterior', '', function(){
-      history.back();
-      showStatus('Voltando p\u00e1gina...', 1200);
+      // Controla apenas o Hugging Face (navegador integrado). Nao afeta o TranslateVN.
+      try{
+        history.back();
+        showStatus('Voltando p\u00e1gina...', 1200);
+      }catch(e){ showStatus('N\u00e3o foi poss\u00edvel voltar p\u00e1gina.', 2500); }
     }, 'btnHfBack');
 
     var btnFwd = btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){
-      history.forward();
-      showStatus('Avan\u00e7ando p\u00e1gina...', 1200);
+      // Controla apenas o Hugging Face (navegador integrado). Nao afeta o TranslateVN.
+      try{
+        history.forward();
+        showStatus('Avan\u00e7ando p\u00e1gina...', 1200);
+      }catch(e){ showStatus('N\u00e3o foi poss\u00edvel avan\u00e7ar p\u00e1gina.', 2500); }
     }, 'btnHfForward');
 
     btn('\u21BB Atualizar', '', function(){
-      showStatus('Atualizando p\u00e1gina...', 1200);
-      try{ location.reload(); }catch(e){
-        try{ window.location.href = window.location.href; }catch(e2){ showStatus('N\u00e3o foi poss\u00edvel atualizar.', 2500); }
+      // Recarrega so o Hugging Face e re-injeta a barra do TranslateVN.
+      // Nao afeta o restante do app.
+      showStatus('Atualizando Hugging Face...', 1200);
+      try{
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
+          window.pywebview.api.load_huggingface_models();
+        } else {
+          location.reload();
+        }
+      }catch(e){
+        try{ location.reload(); }catch(e2){ showStatus('N\u00e3o foi poss\u00edvel atualizar.', 2500); }
       }
     }, 'btnHfRefresh');
 
