@@ -3557,7 +3557,7 @@
     if(banner) banner.classList.remove('show');
 
     try{
-      const result = await callApi('install_hf_model', selectedHFModel, modelPath);
+      const result = await callApi('install_custom_hf_model', selectedHFModel, modelPath);
       if(result && result.ok){
         if(status) status.textContent = 'Instalação concluída.';
         if(progress) progress.style.width = '100%';
