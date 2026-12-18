@@ -1466,10 +1466,24 @@ class Api:
             if engine_id is not None and engine_id not in self._engines:
                 raise ValueError(f"Engine de tradução desconhecido: {engine_id}")
 
-            # Se for engine local e não há modelo instalado, avisa
+            # Se for engine local, exige que haja um modelo instalado —
+            # seja no caminho padrão do catálogo, seja em um caminho
+            # customizado válido previamente escolhido pelo usuário.
             if engine_id == "local":
                 model_id = engine_settings.get("model_id", "m2m100_418m_int8")
-                if not self.model_manager.is_installed(model_id):
+                model_installed_default = self.model_manager.is_installed(model_id)
+
+                # Caminho customizado já pode estar salvo no config
+                # (via set_local_model_path ou install_local_model_to_path).
+                config = self.project_manager.config
+                custom_path = (
+                    config.get("local_model_path", "")
+                    or engine_settings.get("custom_model_path", "")
+                    or (config.get("local_ai", {}) or {}).get("custom_model_path", "")
+                )
+                custom_path_valid = bool(custom_path) and self.model_manager.validate_model(custom_path)["ok"]
+
+                if not model_installed_default and not custom_path_valid:
                     raise ValueError(
                         f"Modelo local '{model_id}' não instalado. "
                         "Use o gerenciador de modelos para instalá-lo primeiro."
