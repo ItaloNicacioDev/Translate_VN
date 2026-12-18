@@ -3053,16 +3053,18 @@
     const result = await callApi('pick_folder_for_model');
     if(result && result.data){
       document.getElementById('aiLocalModelPathInput').value = result.data;
+      // Persistir imediatamente a pasta escolhida no config
+      await callApi('set_local_model_path', result.data);
       const val = await callApi('validate_model_path', result.data);
       const banner = document.getElementById('aiLocalActionBanner');
       if(banner){
         if(val && val.ok){
-          banner.textContent = 'Pasta válida para o modelo.';
+          banner.textContent = 'Pasta válida para o modelo e salva.';
           banner.classList.add('show');
           banner.style.background = 'var(--success-soft)';
           banner.style.color = 'var(--success)';
         } else {
-          banner.textContent = 'Pasta não contém um modelo válido. Use "Baixar modelo" para instalar.';
+          banner.textContent = 'Pasta salva, mas não contém um modelo válido. Use "Baixar modelo" para instalar o M2M100.';
           banner.classList.add('show');
         }
       }
@@ -3130,6 +3132,15 @@
           banner.style.color = 'var(--success)';
         }
         loadAILocalConfig();
+      } else if(!result){
+        // callApi retornou null (erro na API) — já exibiu alert, mas garante feedback na tela
+        if(status) status.textContent = 'Erro na instalação (verifique o alerta acima).';
+        if(banner){
+          banner.textContent = 'Falha ao instalar o modelo. Verifique o alerta de erro.';
+          banner.classList.add('show');
+          banner.style.background = 'var(--danger-soft)';
+          banner.style.color = 'var(--danger)';
+        }
       }
     } catch(e){
       if(status) status.textContent = 'Erro no download.';
