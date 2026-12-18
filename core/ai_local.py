@@ -294,7 +294,7 @@ class LocalAIEngine(TranslationEngine):
         if self._tokenizer is not None:
             return self._tokenizer
 
-        model_path = self.model_manager.model_path(self._model_id or "m2m100_418m_int8")
+        model_path = self.get_model_path()
         if model_path is None:
             return None
 
