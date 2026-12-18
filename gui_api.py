@@ -1787,16 +1787,59 @@ class Api:
 (function tvnHFToolbar(){
   var id = 'tvn-hf-toolbar';
   var statusId = 'tvn-hf-status';
+  var pageId = 'tvn-hf-page';
+  var observer = null;
   function $ (sel){ return document.querySelector(sel); }
+
+  // Recria a barra quando o DOM mudar (o Hugging Face e SPA e recria o body).
+  function startObserver(){
+    if (observer) { return; }
+    observer = new MutationObserver(function(mutations){
+      var needsBar = !document.getElementById(id);
+      var needsStatus = !document.getElementById(statusId);
+      if (needsBar || needsStatus){
+        // Aguarda o body estar disponível e recria.
+        setTimeout(createIfMissing, 50);
+      }
+    });
+    try{
+      observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    }catch(e){}
+  }
+
+  function stopObserver(){
+    if (observer){
+      try{ observer.disconnect(); }catch(e){}
+      observer = null;
+    }
+  }
+
+  function createIfMissing(){
+    if (document.getElementById(id)) { return; }
+    if (!document.body || !document.documentElement) { setTimeout(createIfMissing, 40); return; }
+    create();
+  }
+
   function create(){
     if (document.getElementById(id)) { return; }
-    if (!document.body || !document.documentElement) { setTimeout(create, 40); return; }
 
     // Barra fixa no topo, acima do conteudo do Hugging Face.
     var bar = document.createElement('div');
     bar.id = id;
     bar.setAttribute('aria-label', 'Navegacao TranslateVN');
     bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:9px 12px;background:#1B1730;border:1px solid #332C55;border-bottom:none;border-radius:0 0 10px 10px;box-shadow:0 4px 16px rgba(0,0,0,0.45);font-family:Manrope,sans-serif;font-size:12.5px;color:#F1EEFB;';
+
+    // Indicador da pagina atual do Hugging Face (somente informativo).
+    var pageLabel = document.createElement('span');
+    pageLabel.id = pageId;
+    pageLabel.style.cssText = 'font-size:11px;color:#948FB8;font-family:Manrope,sans-serif;min-width:70px;text-align:right;';
+    bar.appendChild(pageLabel);
+
+    // Separador visual.
+    var sep = document.createElement('span');
+    sep.textContent = '|';
+    sep.style.cssText = 'color:#332C55;margin:0 8px;font-size:12px;';
+    bar.appendChild(sep);
 
     // Pequeno feedback de status abaixo da barra.
     var status = document.createElement('div');
@@ -1814,6 +1857,13 @@ class Api:
       btn.disabled = !enabled;
       btn.style.opacity = enabled ? '1' : '0.45';
       btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
+    }
+
+    function updatePageLabel(){
+      try{
+        var page = getPage();
+        if(pageLabel) pageLabel.textContent = 'Pagina ' + page;
+      }catch(e){}
     }
 
     // ---------- Navegacao dentro do Hugging Face (somente HF, nao toca no TranslateVN) ----------
@@ -1842,6 +1892,7 @@ class Api:
         var backBtn = $('#btnHfBack');
         var page = getPage();
         if(backBtn) setEnabled(backBtn, page > 1);
+        updatePageLabel();
       }catch(e){}
     }
 
@@ -1853,7 +1904,7 @@ class Api:
       b.style.cssText = 'border:1px solid #332C55;background:#191531;color:#F1EEFB;padding:6px 10px;border-radius:8px;cursor:pointer;font-family:Manrope,sans-serif;font-size:12.5px;font-weight:600;' + (css ? ';' + css : '');
       b.onclick = function(ev){
         ev.preventDefault();
-        ev.stopPropagation();
+        ev.stopImmediatePropagation();
         try{ onclick(); }catch(err){ showStatus('Erro: ' + (err && err.message ? err.message : String(err)), 2500); }
       };
       b.onmouseenter = function(){ this.style.borderColor = '#9C8FFF;'; };
@@ -1899,13 +1950,24 @@ class Api:
     document.body.insertBefore(bar, document.body.firstChild);
 
     refreshPageState();
-    window.addEventListener('popstate', refreshPageState);
-    window.addEventListener('navigate', refreshPageState);
+    updatePageLabel();
+    startObserver();
+
+    // Re-afericao periodica leve por segurança.
+    setInterval(function(){
+      if (!document.getElementById(id)) { createIfMissing(); }
+      else { refreshPageState(); }
+    }, 600);
   }
 
-  function ensure(){ create(); setTimeout(ensure, 1500); }
-  if (document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', function(){ ensure(); }); }
-  else { ensure(); }
+  function init(){
+    if (document.readyState === 'loading'){
+      document.addEventListener('DOMContentLoaded', function(){ createIfMissing(); });
+    } else {
+      createIfMissing();
+    }
+  }
+  init();
 })();
 """
         window.evaluate_js(js)
