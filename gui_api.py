@@ -1792,6 +1792,11 @@ class Api:
 
   function create(){
     if (document.getElementById(id)) { return; }
+    if (!document.body || !document.documentElement) { setTimeout(create, 50); return; }
+
+    // Remove status orfao de recriacoes anteriores (se houver).
+    var oldStatus = document.getElementById(statusId);
+    if (oldStatus && oldStatus.parentNode) { oldStatus.parentNode.removeChild(oldStatus); }
 
     // Barra fixa no topo, acima do conteudo do Hugging Face.
     var bar = document.createElement('div');
@@ -1840,32 +1845,37 @@ class Api:
     function getPage(){
       try{
         // Fonte da verdade: o parametro ?p=N na URL atual do Hugging Face.
-        // Nao usamos sessionStorage porque ele persiste entre recarregamentos
-        // e faria o contador pular paginas (ex: ir direto para a pagina 3).
+        // O Hugging Face usa p 0-based (p=0 => pagina 1, p=1 => pagina 2, ...).
+        // Exibimos/contamos em 1-based para o usuario.
         var p = new URLSearchParams(window.location.search).get('p');
+        if (p === null || p === '') return 1;
         var n = parseInt(p, 10);
-        return isNaN(n) || n < 1 ? 1 : n;
+        if (isNaN(n) || n < 0) return 1;
+        return n + 1;
       }catch(e){ return 1; }
     }
 
-    function navigateToPageViaPython(n){
-      if(n < 1) n = 1;
+    function navigateToPageViaPython(displayPage){
+      if(displayPage < 1) displayPage = 1;
       try{
-        showStatus('Pagina ' + n + ' do Hugging Face', 1000);
+        showStatus('Pagina ' + displayPage + ' do Hugging Face', 1000);
         // Navega via Python para que o WebView2 recarregue a pagina e o
         // Python re-injeite a barra do TranslateVN apos o carregamento,
         // evitando que a barra suma ao mudar de pagina.
+        var url = new URL(window.location.href);
+        var hfP = displayPage - 1; // HF usa p 0-based
+        if (hfP <= 0) {
+          url.searchParams.delete('p');
+        } else {
+          url.searchParams.set('p', String(hfP));
+        }
         if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
-          var url = new URL(window.location.href);
-          url.searchParams.set('p', String(n));
           window.pywebview.api.load_huggingface_models(url.toString());
         } else {
-          var url = new URL(window.location.href);
-          url.searchParams.set('p', String(n));
           window.location.href = url.toString();
         }
       }catch(e){
-        showStatus('Nao foi possivel navegar para a pagina ' + n, 2500);
+        showStatus('Nao foi possivel navegar para a pagina ' + displayPage, 2500);
       }
     }
 
