@@ -200,11 +200,11 @@ class AIModelManager:
         self._temp_conversion_dirs: Dict[str, Path] = {}
         self._backup_dirs: Dict[str, Path] = {}
 
-    # --------------------------------------------------------------
-    # Modelos custom do Hugging Face (repo_id arbitrário, não no CATALOG)
-    # --------------------------------------------------------------
-    self.custom_models_file = self.models_dir / "custom_models.json"
-    self._custom_models: Dict[str, dict] = {}
+        # --------------------------------------------------------------
+        # Modelos custom do Hugging Face (repo_id arbitrário, não no CATALOG)
+        # --------------------------------------------------------------
+        self.custom_models_file = self.models_dir / "custom_models.json"
+        self._custom_models: Dict[str, dict] = {}
 
     # --------------------------------------------------------------
     # Unidades de disco disponíveis (Windows)
@@ -1445,6 +1445,89 @@ class AIModelManager:
             return {"ok": False, "error": str(exc)}
 
     # --------------------------------------------------------------
+    # Modelos custom do Hugging Face (repo_id arbitrário, não no CATALOG)
+    # --------------------------------------------------------------
+    def list_custom_models(self) -> List[Dict]:
+        """Lista modelos custom do Hugging Face instalados via repo_id arbitrário."""
+        self._load_custom_models()
+        return list(self._custom_models.values())
+
+    def get_custom_model(self, repo_id: str) -> Optional[dict]:
+        """Retorna metadados de um modelo custom instalado pelo repo_id."""
+        self._load_custom_models()
+        key = self._custom_key(repo_id)
+        return self._custom_models.get(key)
+
+    def _load_custom_models(self) -> None:
+        """Carrega o registro de modelos custom do disco (JSON)."""
+        try:
+            if self.custom_models_file.exists():
+                data = json.loads(self.custom_models_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self._custom_models = data
+        except Exception as exc:
+            self.logger.warning(f"Falha ao carregar modelos custom: {exc}")
+            self._custom_models = {}
+
+    def _save_custom_models(self) -> None:
+        """Persiste o registro de modelos custom no disco (JSON)."""
+        try:
+            self.custom_models_file.parent.mkdir(parents=True, exist_ok=True)
+            self.custom_models_file.write_text(
+                json.dumps(self._custom_models, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception as exc:
+            self.logger.error(f"Falha ao salvar modelos custom: {exc}")
+
+    @staticmethod
+    def _custom_key(repo_id: str) -> str:
+        """Chave estável para um repo_id (normaliza para lowercase)."""
+        return repo_id.strip().lower()
+
+    def _infer_repo_from_hf_url(self, url: str) -> Optional[str]:
+        """
+        Extrai o repo_id (ex: 'facebook/m2m100_418M') de uma URL do Hugging Face.
+        Aceita URLs como:
+          https://huggingface.co/facebook/m2m100_418M
+          https://huggingface.co/facebook/m2m100_418M/tree/main
+        Retorna None se não conseguir extrair.
+        """
+        try:
+            url = url.strip()
+            # Remove protocolo
+            if url.startswith("http://") or url.startswith("https://"):
+                url = url.split("://", 1)[1]
+            # pega somente o domínio e caminho (ignora query/fragment)
+            url = url.split("?")[0].split("#")[0]
+            parts = [p for p in url.split("/") if p]
+            # Espera: huggingface.co/<author>/<model>[/...]
+            if len(parts) >= 3 and parts[0].lower() == "huggingface.co":
+                return f"{parts[1]}/{parts[2]}"
+            # Formato curto: author/model
+            if len(parts) == 2:
+                return f"{parts[0]}/{parts[1]}"
+        except Exception:
+            pass
+        return None
+
+    def resolve_custom_repo_id(self, model_id: str) -> Optional[str]:
+        """
+        Dado um model_id ou URL do Hugging Face, resolve para um repo_id canônico.
+        Retorna None se não for um repo_id válido.
+        """
+        model_id = (model_id or "").strip()
+        if not model_id:
+            return None
+        # Se for uma URL, extrai o repo_id
+        if model_id.startswith("http://") or model_id.startswith("https://"):
+            return self._infer_repo_from_hf_url(model_id)
+        # Caso já seja author/model
+        if "/" in model_id and len(model_id.split("/")) == 2:
+            return model_id
+        return None
+
+    # --------------------------------------------------------------
     # Mapeamento de códigos de idioma para M2M100
     # --------------------------------------------------------------
     @classmethod
@@ -1454,6 +1537,451 @@ class AIModelManager:
     @classmethod
     def supported_languages(cls) -> List[str]:
         return [c for c in cls.M2M100_CODE_MAP.values() if c is not None]
+
+    # --------------------------------------------------------------
+    # Download de modelo custom do Hugging Face (repo_id arbitrário)
+    # --------------------------------------------------------------
+    def download_custom_hf_model(
+        self,
+        repo_id: str,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        target_dir_override: Optional[str] = None,
+        allow_patterns: Optional[List[str]] = None,
+        revision: Optional[str] = None,
+        expected_hashes: Optional[Dict[str, str]] = None,
+    ) -> Dict:
+        """
+        Baixa um modelo de um repo_id arbitrário do Hugging Face (não precisa
+        estar no CATALOG estático). Reúne a lista de arquivos via API pública
+        do Hugging Face e faz download seletivo arquivo por arquivo.
+
+        Retorna dict com ok, error, temp_path, revision, commit_hash,
+        source_integrity_verified.
+        """
+        repo_id = self.resolve_custom_repo_id(repo_id) or repo_id
+        if not repo_id or "/" not in repo_id:
+            return {
+                "ok": False,
+                "error": f"repo_id inválido: {repo_id}. Use o formato 'autor/modelo' ou uma URL do Hugging Face.",
+                "source_integrity_verified": False,
+            }
+
+        # Determina diretório de download
+        if target_dir_override:
+            download_dir = Path(target_dir_override)
+            download_dir.mkdir(parents=True, exist_ok=True)
+            atomic = False
+        else:
+            ref_dir = self.models_dir
+            download_dir = Path(
+                tempfile.mkdtemp(prefix=f"translatevn_dl_custom_{repo_id}_", dir=str(ref_dir))
+            )
+            self._temp_dirs[f"custom:{repo_id}"] = download_dir
+            atomic = True
+
+        try:
+            import requests
+        except Exception:
+            if atomic:
+                self._cleanup_temp(f"custom:{repo_id}")
+            return {
+                "ok": False,
+                "error": "requests não instalado. Não é possível baixar modelos.",
+                "source_integrity_verified": False,
+            }
+
+        ev = cancel_event or threading.Event()
+        self._cancel_flags[f"custom:{repo_id}"] = ev
+
+        if progress_callback:
+            self._download_progress[f"custom:{repo_id}"] = {
+                "callback": progress_callback,
+                "downloaded": 0,
+                "total": 0,
+            }
+
+        def _hf_progress(xfr_bytes: int, total_bytes: int):
+            key = f"custom:{repo_id}"
+            if key in self._download_progress:
+                prog = self._download_progress[key]
+                prog["downloaded"] = xfr_bytes
+                prog["total"] = total_bytes
+                cb = prog["callback"]
+                if cb:
+                    try:
+                        cb(xfr_bytes, total_bytes)
+                    except Exception:
+                        pass
+
+        patterns = allow_patterns if allow_patterns is not None else self.DEFAULT_ALLOW_PATTERNS
+
+        # Lista todos os arquivos do repositório via API HTTP pública
+        try:
+            resp = requests.get(
+                f"https://huggingface.co/api/models/{repo_id}",
+                params={"revision": revision or "main"},
+                timeout=30,
+            )
+            if resp.status_code != 200:
+                if atomic:
+                    self._cleanup_temp(f"custom:{repo_id}")
+                return {
+                    "ok": False,
+                    "error": f"Falha ao listar arquivos do repositório: HTTP {resp.status_code}",
+                    "source_integrity_verified": False,
+                }
+            data = resp.json()
+            all_files = [s.get("rfilename") for s in (data.get("siblings") or []) if s.get("rfilename")]
+        except Exception as exc:
+            self.logger.error(f"Falha ao listar arquivos: {exc}")
+            if atomic:
+                self._cleanup_temp(f"custom:{repo_id}")
+            return {
+                "ok": False,
+                "error": f"Falha ao listar arquivos do repositório: {exc}",
+                "source_integrity_verified": False,
+            }
+
+        files_to_download = [f for f in all_files if self._matches_patterns(f, patterns)]
+
+        if not files_to_download:
+            if atomic:
+                self._cleanup_temp(f"custom:{repo_id}")
+            return {
+                "ok": False,
+                "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {repo_id}.",
+                "source_integrity_verified": False,
+            }
+
+        total_files = len(files_to_download)
+        downloaded_files = 0
+
+        try:
+            for idx, filename in enumerate(files_to_download):
+                if ev.is_set():
+                    self.logger.warning(f"Download cancelado antes do arquivo {filename}")
+                    if atomic:
+                        self._cleanup_temp(f"custom:{repo_id}")
+                    return {
+                        "ok": False,
+                        "error": "Download cancelado pelo usuário.",
+                        "cancelled": True,
+                        "source_integrity_verified": False,
+                    }
+
+                try:
+                    file_url = f"https://huggingface.co/{repo_id}/resolve/{revision or 'main'}/{filename}"
+                    file_resp = requests.get(file_url, stream=True, timeout=60)
+                    if file_resp.status_code != 200:
+                        if atomic:
+                            self._cleanup_temp(f"custom:{repo_id}")
+                        return {
+                            "ok": False,
+                            "error": f"Falha ao baixar arquivo '{filename}': HTTP {file_resp.status_code}",
+                            "source_integrity_verified": False,
+                        }
+
+                    out_path = download_dir / filename
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(out_path, "wb") as f:
+                        for chunk in file_resp.iter_content(chunk_size=8192):
+                            if ev.is_set():
+                                self.logger.warning(f"Download cancelado durante arquivo {filename}")
+                                if atomic:
+                                    self._cleanup_temp(f"custom:{repo_id}")
+                                return {
+                                    "ok": False,
+                                    "error": "Download cancelado pelo usuário.",
+                                    "cancelled": True,
+                                    "source_integrity_verified": False,
+                                }
+                            if chunk:
+                                f.write(chunk)
+                                if progress_callback:
+                                    try:
+                                        progress_callback(
+                                            f.tell(),
+                                            int(file_resp.headers.get("content-length", 0)),
+                                        )
+                                    except Exception:
+                                        pass
+                except Exception as exc:
+                    self.logger.error(f"Falha ao baixar arquivo {filename}: {exc}")
+                    if atomic:
+                        self._cleanup_temp(f"custom:{repo_id}")
+                    return {
+                        "ok": False,
+                        "error": f"Falha ao baixar arquivo '{filename}': {exc}",
+                        "source_integrity_verified": False,
+                    }
+
+                downloaded_files = idx + 1
+                if total_files > 0:
+                    progress_ratio = downloaded_files / total_files
+                    _hf_progress(int(progress_ratio * 1000), 1000)
+
+                if ev.is_set():
+                    self.logger.warning(f"Download cancelado após o arquivo {filename}")
+                    if atomic:
+                        self._cleanup_temp(f"custom:{repo_id}")
+                    return {
+                        "ok": False,
+                        "error": "Download cancelado pelo usuário.",
+                        "cancelled": True,
+                        "source_integrity_verified": False,
+                    }
+
+        except InterruptedError:
+            if atomic:
+                self._cleanup_temp(f"custom:{repo_id}")
+            return {
+                "ok": False,
+                "error": "Download cancelado pelo usuário.",
+                "cancelled": True,
+                "source_integrity_verified": False,
+            }
+        except Exception as exc:
+            self.logger.error(f"Falha ao baixar modelo custom {repo_id}: {exc}")
+            if atomic:
+                self._cleanup_temp(f"custom:{repo_id}")
+            return {"ok": False, "error": str(exc), "source_integrity_verified": False}
+        finally:
+            self._cancel_flags.pop(f"custom:{repo_id}", None)
+            self._download_progress.pop(f"custom:{repo_id}", None)
+
+        # Valida integridade dos arquivos originais (source integrity)
+        if expected_hashes is not None:
+            source_validation = self.validate_source_integrity(
+                str(download_dir),
+                expected_hashes=expected_hashes,
+            )
+            source_integrity_verified = source_validation.get("source_integrity_verified", False)
+            if not source_validation["ok"]:
+                if atomic:
+                    self._cleanup_temp(f"custom:{repo_id}")
+                return {
+                    "ok": False,
+                    "error": source_validation["error"],
+                    "source_integrity_verified": source_integrity_verified,
+                }
+        else:
+            source_integrity_verified = False
+
+        # Resolve commit hash da revisão baixada
+        commit_hash = None
+        try:
+            resp = requests.get(
+                f"https://huggingface.co/api/models/{repo_id}",
+                params={"revision": revision or "main"},
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                commit_hash = data.get("sha") or data.get("commit_hash")
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "error": None,
+            "temp_path": str(download_dir),
+            "atomic": atomic,
+            "revision": revision,
+            "commit_hash": commit_hash,
+            "already_installed": False,
+            "source_integrity_verified": source_integrity_verified,
+        }
+
+    def install_custom_hf_model(
+        self,
+        repo_id: str,
+        target_path: str,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        allow_patterns: Optional[List[str]] = None,
+        revision: Optional[str] = None,
+        expected_hashes: Optional[Dict[str, str]] = None,
+    ) -> Dict:
+        """
+        Instala um modelo de um repo_id arbitrário do Hugging Face com fluxo
+        completo: download → conversão → validação → registro no custom_models.json.
+
+        Não faz download automático; só executa quando o usuário solicita.
+        """
+        repo_id = self.resolve_custom_repo_id(repo_id) or repo_id
+        if not repo_id or "/" not in repo_id:
+            return {
+                "ok": False,
+                "error": f"repo_id inválido: {repo_id}. Use o formato 'autor/modelo' ou uma URL do Hugging Face.",
+            }
+
+        final_dir = Path(target_path)
+        final_dir.mkdir(parents=True, exist_ok=True)
+
+        # Se já existe instalação válida neste caminho, não reinstala
+        if final_dir.exists() and (final_dir / "model.bin").exists():
+            existing_validation = self.validate_model(str(final_dir))
+            if existing_validation["ok"]:
+                self._load_custom_models()
+                self._custom_models[self._custom_key(repo_id)] = {
+                    "repo_id": repo_id,
+                    "local_path": str(final_dir),
+                    "installed": True,
+                    "commit_hash": None,
+                    "revision": revision,
+                    "installed_at": time.time(),
+                }
+                self._save_custom_models()
+                return {
+                    "ok": True,
+                    "error": None,
+                    "model_path": str(final_dir),
+                    "already_installed": True,
+                    "commit_hash": None,
+                    "source_integrity_verified": bool(expected_hashes),
+                    "converted_model_validated": True,
+                }
+
+        staging_dir = Path(
+            tempfile.mkdtemp(prefix=f"translatevn_stage_custom_{repo_id}_", dir=str(final_dir.parent))
+        )
+
+        # Busca hashes esperados da fonte confiável (se disponível)
+        if expected_hashes is None:
+            expected_hashes = self.fetch_expected_hashes(repo_id, revision=revision)
+        source_integrity_verified = expected_hashes is not None
+
+        try:
+            # 1. Download para diretório de trabalho
+            dl_result = self.download_custom_hf_model(
+                repo_id,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+                target_dir_override=None,
+                allow_patterns=allow_patterns,
+                revision=revision,
+                expected_hashes=expected_hashes,
+            )
+            if not dl_result["ok"]:
+                return dl_result
+
+            temp_dl_dir = dl_result["temp_path"]
+            commit_hash = dl_result.get("commit_hash")
+            source_integrity_verified = dl_result.get(
+                "source_integrity_verified", source_integrity_verified
+            )
+
+            # 2. Conversão PyTorch → CTranslate2 INT8
+            conv_result = self.convert_to_ct2(
+                f"custom:{repo_id}",
+                source_dir=str(temp_dl_dir),
+                cancel_event=cancel_event,
+                work_dir=str(final_dir.parent),
+            )
+            if not conv_result["ok"]:
+                return conv_result
+
+            temp_conv_dir = Path(conv_result["temp_conversion_dir"])
+
+            # 3. Validação estrutural do modelo convertido
+            validation = self.validate_model(str(temp_conv_dir))
+            if not validation["ok"]:
+                return {
+                    "ok": False,
+                    "error": f"Modelo convertido não passou na validação estrutural: {validation['error']}",
+                    "source_integrity_verified": source_integrity_verified,
+                    "converted_model_validated": False,
+                }
+
+            # 4. Backup da instalação anterior (se existir e for inválida)
+            backup_dir = self._backup_existing_installation(final_dir, f"custom:{repo_id}")
+
+            try:
+                # 5. Promoção atômica para o destino final
+                if final_dir.exists():
+                    try:
+                        shutil.rmtree(final_dir, ignore_errors=True)
+                    except Exception as exc:
+                        if backup_dir:
+                            self._rollback_from_backup(f"custom:{repo_id}", final_dir)
+                        return {
+                            "ok": False,
+                            "error": f"Não foi possível limpar destino final {final_dir}: {exc}",
+                            "source_integrity_verified": source_integrity_verified,
+                            "converted_model_validated": False,
+                        }
+
+                self._atomic_replace(temp_conv_dir, final_dir)
+
+            except Exception as exc:
+                if backup_dir:
+                    self._rollback_from_backup(f"custom:{repo_id}", final_dir)
+                return {
+                    "ok": False,
+                    "error": f"Falha ao promover modelo para destino final: {exc}",
+                    "source_integrity_verified": source_integrity_verified,
+                    "converted_model_validated": False,
+                    "authenticity_verified": source_integrity_verified,
+                }
+
+            # 6. Limpa backup
+            self._cleanup_backup(f"custom:{repo_id}")
+
+            # 7. Registra no custom_models.json
+            self._load_custom_models()
+            self._custom_models[self._custom_key(repo_id)] = {
+                "repo_id": repo_id,
+                "local_path": str(final_dir),
+                "installed": True,
+                "commit_hash": commit_hash,
+                "revision": revision,
+                "installed_at": time.time(),
+            }
+            self._save_custom_models()
+
+            return {
+                "ok": True,
+                "error": None,
+                "model_path": str(final_dir),
+                "already_installed": False,
+                "commit_hash": commit_hash,
+                "validation": validation,
+                "source_integrity_verified": source_integrity_verified,
+                "converted_model_validated": True,
+                "authenticity_verified": source_integrity_verified,
+            }
+
+        finally:
+            self._cleanup_temp(f"custom:{repo_id}")
+            self._cleanup_conversion_temp(f"custom:{repo_id}")
+            if staging_dir.exists():
+                try:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
+    def remove_custom_model(self, repo_id: str) -> Dict:
+        """Remove um modelo custom instalado do disco."""
+        repo_id = self.resolve_custom_repo_id(repo_id) or repo_id
+        self._load_custom_models()
+        key = self._custom_key(repo_id)
+        entry = self._custom_models.get(key)
+        if not entry:
+            return {"ok": False, "error": "Modelo custom não encontrado no registro."}
+        path = Path(entry.get("local_path", ""))
+        if not path.exists():
+            self._custom_models.pop(key, None)
+            self._save_custom_models()
+            return {"ok": False, "error": "Modelo custom não instalado no disco."}
+        try:
+            shutil.rmtree(path)
+            self._custom_models.pop(key, None)
+            self._save_custom_models()
+            return {"ok": True, "error": None}
+        except Exception as exc:
+            self.logger.error(f"Falha ao remover modelo custom {repo_id}: {exc}")
+            return {"ok": False, "error": str(exc)}
 
 
 __all__ = ["AIModelManager", "ModelEntry"]
