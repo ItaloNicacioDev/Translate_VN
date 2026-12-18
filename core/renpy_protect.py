@@ -35,7 +35,8 @@ _PROTECTED_PATTERN = re.compile(
     r'|\\\\'           # barra invertida escapada: \\
     r'|\{[^{}]*\}'     # tags Ren'Py: {b}, {/b}, {size=+2}, {color=#ffffff}...
     r'|\[[^\]]*\]'     # interpolação Ren'Py: [player_name]
-    r'|\$ [A-Za-z_]\w*'  # variáveis Ren'Py: $ vida_atual, $ nome
+    r'|\$ [A-Za-z_]\w*'  # variáveis Ren'Py com espaço: $ vida_atual, $ nome
+    r'|\$[A-Za-z_]\w*'   # variáveis Ren'Py sem espaço: $vida_atual, $nome
 )
 
 # Placeholder feito só de letras/números, sem espaços ou pontuação,
