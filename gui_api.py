@@ -2101,6 +2101,53 @@ class Api:
         return self._wrap(_install, lock=False)
 
     # ===================================================
+    # Hugging Face - modelo custom (repo_id arbitrário, não no CATALOG)
+    # ===================================================
+    def list_custom_hf_models(self):
+        """Lista modelos custom do Hugging Face instalados via repo_id arbitrário."""
+        def _get():
+            models = self.model_manager.list_custom_models()
+            return {"ok": True, "models": models, "error": None}
+        return self._wrap(_get)
+
+    def get_custom_hf_model(self, repo_id: str):
+        """Retorna metadados de um modelo custom instalado pelo repo_id."""
+        def _get():
+            entry = self.model_manager.get_custom_model(repo_id)
+            if not entry:
+                return {"ok": False, "error": "Modelo custom não encontrado.", "model": None}
+            return {"ok": True, "error": None, "model": entry}
+        return self._wrap(_get)
+
+    def install_custom_hf_model(self, repo_id: str, target_path: str):
+        """
+        Instala um modelo de um repo_id arbitrário do Hugging Face (não precisa
+        estar no catálogo estático) com fluxo completo:
+        download → conversão → validação → registro.
+
+        Não faz download automático; só executa quando o usuário solicita.
+        """
+        def _install():
+            result = self.model_manager.install_custom_hf_model(
+                repo_id,
+                target_path,
+            )
+            if not result["ok"]:
+                return result
+            return result
+
+        return self._wrap(_install, lock=False)
+
+    def remove_custom_hf_model(self, repo_id: str):
+        """Remove um modelo custom instalado do disco."""
+        def _remove():
+            result = self.model_manager.remove_custom_model(repo_id)
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            return result
+        return self._wrap(_remove, lock=False)
+
+    # ===================================================
     # API Key (cofre seguro - nunca em texto puro)
     # ===================================================
     def save_api_key(self, provider: str, api_key: str):
