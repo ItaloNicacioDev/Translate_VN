@@ -1729,32 +1729,34 @@ class Api:
         self._hf_return_html = html_content
         return {"ok": True}
 
-    def load_huggingface_models(self):
+    def load_huggingface_models(self, url: Optional[str] = None):
         """Carrega o site oficial do Hugging Face na janela principal do TranslateVN.
 
         Usa load_url() para navegar para https://huggingface.co/models dentro
-        da mesma janela pywebview. Como o WebView2 ocupa toda a área cliente
-        da janela, uma barra de navegação própria do TranslateVN é injetada
-        via evaluate_js no documento carregado, ficando visível acima do
-        conteúdo do Hugging Face (sem janela secundária, sem iframe e sem
-        recriar a janela). Quando o navegador HF está ativo, o contexto JS
-        da janela principal é substituído pela página externa.
+        da mesma janela pywebview. Se `url` for informado, navega para essa
+        URL (preserva pagina e filtros do Hugging Face). Como o WebView2 ocupa
+        toda a area cliente da janela, uma barra de navegacao propria do
+        TranslateVN e injetada via evaluate_js no documento carregado, ficando
+        visivel acima do conteudo do Hugging Face (sem janela secundaria, sem
+        iframe e sem recriar a janela). O site oficial e carregado inalterado;
+        apenas adicionamos um overlay proprio da TranslateVN.
         """
         def _load():
             window = self._window_getter() if self._window_getter else None
             if window is None:
-                return {"ok": False, "error": "Janela pywebview não disponível."}
+                return {"ok": False, "error": "Janela pywebview nao disponivel."}
+            target_url = url or "https://huggingface.co/models"
             try:
-                window.load_url("https://huggingface.co/models")
+                window.load_url(target_url)
                 self._hf_browser_active = True
-                # Barra de navegação própria do TranslateVN, sobreposta ao
-                # conteúdo do Hugging Face. O WebView2 da pywebview ocupa
-                # toda a área cliente da janela, então a única forma de
-                # manter um controle do app visível acima do site oficial
-                # (sem janela secundária, sem iframe e sem recriar a janela)
-                # é injetar essa barra no documento carregado, via evaluate_js.
-                # O site oficial é carregado inalterado; apenas adicionamos
-                # um overlay próprio da TranslateVN.
+                # Barra de navegacao propria do TranslateVN, sobreposta ao
+                # conteudo do Hugging Face. O WebView2 da pywebview ocupa
+                # toda a area cliente da janela, entao a unica forma de
+                # manter um controle do app visivel acima do site oficial
+                # (sem janela secundaria, sem iframe e sem recriar a janela)
+                # e injetar essa barra no documento carregado, via evaluate_js.
+                # O site oficial e carregado inalterado; apenas adicionamos
+                # um overlay proprio da TranslateVN.
                 try:
                     self._inject_hf_toolbar(window)
                 except Exception as inject_exc:
@@ -1762,7 +1764,7 @@ class Api:
                         "Falha ao injetar barra do TranslateVN no Hugging Face: %s",
                         inject_exc,
                     )
-                return {"ok": True, "url": "https://huggingface.co/models"}
+                return {"ok": True, "url": target_url}
             except Exception as exc:
                 self.logger.error(f"Falha ao carregar Hugging Face: {exc}")
                 self._hf_browser_active = False
@@ -1814,12 +1816,32 @@ class Api:
       btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
     }
 
-    function refreshHistoryState(){
+    // ---------- Navegacao dentro do Hugging Face (somente HF, nao toca no TranslateVN) ----------
+    function getPage(){
+      try{
+        var p = new URLSearchParams(window.location.search).get('p');
+        var n = parseInt(p, 10);
+        return isNaN(n) || n < 1 ? 1 : n;
+      }catch(e){ return 1; }
+    }
+
+    function navigateToPage(n){
+      if(n < 1) n = 1;
+      try{
+        var url = new URL(window.location.href);
+        url.searchParams.set('p', String(n));
+        window.location.href = url.toString();
+        showStatus('Pagina ' + n + ' do Hugging Face', 1000);
+      }catch(e){
+        showStatus('Nao foi possivel navegar para a pagina ' + n, 2500);
+      }
+    }
+
+    function refreshPageState(){
       try{
         var backBtn = $('#btnHfBack');
-        var fwdBtn = $('#btnHfForward');
-        if(backBtn) setEnabled(backBtn, history.length > 1);
-        if(fwdBtn) setEnabled(fwdBtn, false); // nao da pra saber frente confiavelmente
+        var page = getPage();
+        if(backBtn) setEnabled(backBtn, page > 1);
       }catch(e){}
     }
 
@@ -1852,41 +1874,33 @@ class Api:
     }, 'btnHfReturn');
 
     var btnBack = btn('\u2190 P\u00e1gina anterior', '', function(){
-      // Controla apenas o Hugging Face (navegador integrado). Nao afeta o TranslateVN.
-      try{
-        history.back();
-        showStatus('Voltando p\u00e1gina...', 1200);
-      }catch(e){ showStatus('N\u00e3o foi poss\u00edvel voltar p\u00e1gina.', 2500); }
+      // Navega so dentro do Hugging Face (pagina anterior). Nao afeta o TranslateVN.
+      navigateToPage(getPage() - 1);
     }, 'btnHfBack');
 
     var btnFwd = btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){
-      // Controla apenas o Hugging Face (navegador integrado). Nao afeta o TranslateVN.
-      try{
-        history.forward();
-        showStatus('Avan\u00e7ando p\u00e1gina...', 1200);
-      }catch(e){ showStatus('N\u00e3o foi poss\u00edvel avan\u00e7ar p\u00e1gina.', 2500); }
+      // Navega so dentro do Hugging Face (proxima pagina). Nao afeta o TranslateVN.
+      navigateToPage(getPage() + 1);
     }, 'btnHfForward');
 
     btn('\u21BB Atualizar', '', function(){
-      // Recarrega so o Hugging Face e re-injeta a barra do TranslateVN.
-      // Nao afeta o restante do app.
-      showStatus('Atualizando Hugging Face...', 1200);
+      // Recarrega a pagina atual do Hugging Face via Python (preserva a pagina e filtros),
+      // e re-injeta a barra do TranslateVN apos o carregamento. Nao afeta o restante do app.
       try{
+        showStatus('Atualizando Hugging Face...', 1000);
         if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
-          window.pywebview.api.load_huggingface_models();
+          window.pywebview.api.load_huggingface_models(window.location.href);
         } else {
-          location.reload();
+          window.location.href = window.location.href;
         }
-      }catch(e){
-        try{ location.reload(); }catch(e2){ showStatus('N\u00e3o foi poss\u00edvel atualizar.', 2500); }
-      }
+      }catch(e){ showStatus('Nao foi possivel atualizar.', 2500); }
     }, 'btnHfRefresh');
 
     document.body.insertBefore(bar, document.body.firstChild);
 
-    refreshHistoryState();
-    window.addEventListener('popstate', refreshHistoryState);
-    window.addEventListener('navigate', refreshHistoryState);
+    refreshPageState();
+    window.addEventListener('popstate', refreshPageState);
+    window.addEventListener('navigate', refreshPageState);
   }
 
   function ensure(){ create(); setTimeout(ensure, 1500); }
