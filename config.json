@@ -20,5 +20,22 @@
         "api_key_stored": true
     },
     "local_ai_enabled": true,
-    "local_model_path": "D:\\9Router\\testeIA"
+    "local_model_path": "D:\\9Router\\testeIA",
+    "translation_engine": "local",
+    "translation_engine_settings": {
+        "model_id": "m2m100_418m_int8",
+        "device": "cpu",
+        "compute_type": "int8",
+        "batch_size": 8,
+        "source_language": "auto",
+        "target_language": "pt"
+    },
+    "local_ai": {
+        "model_id": "m2m100_418m_int8",
+        "device": "cpu",
+        "compute_type": "int8",
+        "batch_size": 8,
+        "source_language": "auto",
+        "target_language": "pt"
+    }
 }

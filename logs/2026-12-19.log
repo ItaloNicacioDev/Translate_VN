@@ -1,0 +1,128 @@
+[14:05:24] INFO | IA Local: habilitada pelo usuário.
+[14:05:24] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:06:26] INFO | Iniciando conversão CTranslate2: F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Scripts\ct2-transformers-converter.EXE --model F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\models\translatevn_dl_m2m100_418m_int8_97js6gg5 --output_dir D:\9Router\translatevn_conv_m2m100_418m_int8_wh9ycwaz --quantization int8 --force
+[14:06:51] ERROR | Conversão falhou (código 1): [transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+
+Loading weights:   0%|          | 0/512 [00:00<?, ?it/s]
+Loading weights: 100%|##########| 512/512 [00:00<00:00, 7658.78it/s]
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Scripts\ct2-transformers-converter.EXE\__main__.py", line 5, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\transformers.py", line 4399, in main
+    converter.convert_from_args(args)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\converter.py", line 50, in convert_from_args
+    return self.convert(
+           ~~~~~~~~~~~~^
+        args.output_dir,
+        ^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        force=args.force,
+        ^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\transformers.py", line 161, in convert
+    output_dir = super().convert(
+        output_dir, vmap=vmap, quantization=quantization, force=force
+    )
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\converter.py", line 89, in convert
+    model_spec = self._load()
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\transformers.py", line 233, in _load
+    tokenizer = self.load_tokenizer(
+        tokenizer_class, self._model_name_or_path, **tokenizer_kwargs
+    )
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\ctranslate2\converters\transformers.py", line 255, in load_tokenizer
+    return tokenizer_class.from_pretrained(model_name_or_path, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\models\auto\tokenization_auto.py", line 1020, in from_pretrained
+    return tokenizer_class.from_pretrained(pretrained_model_name_or_path, *inputs, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\tokenization_utils_base.py", line 1779, in from_pretrained
+    return cls._from_pretrained(
+           ~~~~~~~~~~~~~~~~~~~~^
+        resolved_vocab_files,
+        ^^^^^^^^^^^^^^^^^^^^^
+    ...<8 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\tokenization_utils_base.py", line 1986, in _from_pretrained
+    raise e
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\tokenization_utils_base.py", line 1973, in _from_pretrained
+    tokenizer = cls(*init_inputs, **init_kwargs)
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\models\m2m_100\tokenization_m2m_100.py", line 146, in __init__
+    self.sp_model = load_spm(spm_file, self.sp_model_kwargs)
+                    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\transformers\models\m2m_100\tokenization_m2m_100.py", line 371, in load_spm
+    spm.Load(str(path))
+    ~~~~~~~~^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\sentencepiece\__init__.py", line 281, in Load
+    return self.LoadFromFile(model_file)
+           ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\sentencepiece\__init__.py", line 285, in LoadFromFile
+    return self._processor.LoadFromFile(filename)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+RuntimeError: NOT_FOUND: "None": No such file or directory
+
+[14:06:51] ERROR | Conversão CTranslate2 falhou (código 1). OFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\sentencepiece\__init__.py", line 281, in Load
+    return self.LoadFromFile(model_file)
+           ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Lib\site-packages\sentencepiece\__init__.py", line 285, in LoadFromFile
+    return self._processor.LoadFromFile(filename)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+RuntimeError: NOT_FOUND: "None": No such file or directory
+
+[14:16:05] INFO | IA Local: habilitada pelo usuário.
+[14:16:05] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:17:10] INFO | Iniciando conversão CTranslate2: F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\build_env\Scripts\ct2-transformers-converter.EXE --model F:\BACKUP\FREELA\PROGRAMS\SOFTWARES\Open Source\Translate_VN\models\translatevn_dl_m2m100_418m_int8_w_sx4h55 --output_dir D:\9Router\translatevn_conv_m2m100_418m_int8_2d30rvwd --quantization int8 --force
+[14:17:44] INFO | Backup da instalação inválida/incompleta em D:\9Router\testeIA criado em D:\9Router\translatevn_backup_m2m100_418m_int8_5798_lld
+[14:17:44] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:17:44] INFO | IA Local: habilitada pelo usuário.
+[14:17:44] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:29] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:29] INFO | IA Local: habilitada pelo usuário.
+[14:20:29] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:30] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:30] INFO | IA Local: habilitada pelo usuário.
+[14:20:30] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:35] INFO | IA Local: habilitada pelo usuário.
+[14:20:35] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:38] INFO | IA Local: habilitada pelo usuário.
+[14:20:38] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:41] INFO | IA Local: habilitada pelo usuário.
+[14:20:41] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:20:43] INFO | IA Local: habilitada pelo usuário.
+[14:20:43] INFO | IA Local: caminho customizado do modelo = D:\9Router\testeIA
+[14:25:49] ERROR | A pasta 'game' não foi encontrada. Selecione a pasta RAIZ do jogo (a que contém a pasta 'game' dentro), não a pasta 'game' em si.
+[14:25:55] INFO | Jogo Ren'Py detectado.
+[14:25:55] INFO | 0 scripts encontrados.
+[14:25:55] INFO | 67 scripts compilados.
+[14:25:55] INFO | 0 arquivos RPA encontrados.
+[14:25:55] INFO | Projeto 'labios selvagens' criado.
+[14:25:55] INFO | Projeto 'labios selvagens' aberto.
+[14:25:55] INFO | Projeto 'labios selvagens' aberto.
+[14:26:03] INFO | Jogo Ren'Py detectado.
+[14:26:03] INFO | 0 scripts encontrados.
+[14:26:03] INFO | 67 scripts compilados.
+[14:26:03] INFO | 0 arquivos RPA encontrados.
+[14:26:29] INFO | Projeto 'labios selvagens' atualizado: language_original
+[14:26:37] INFO | Jogo Ren'Py detectado.
+[14:26:37] INFO | 0 scripts encontrados.
+[14:26:37] INFO | 67 scripts compilados.
+[14:26:37] INFO | 0 arquivos RPA encontrados.
+[14:26:37] INFO | 0 scripts .rpy copiados.
+[14:26:39] INFO | Descompilado com sucesso usando unrpyc (master).
+[14:26:39] INFO | 32 script(s) ignorados por estarem dentro de uma pasta de tradução já existente do jogo (game/tl/...).
+[14:26:39] INFO | 35 scripts .rpy copiados.
+[14:26:39] INFO | Processo de extração finalizado.
+[14:26:45] INFO | 17130 diálogos encontrados.
+[14:26:48] INFO | IA Local: idioma de destino = pt
+[14:26:48] INFO | IA Local: idioma de origem = auto
+[14:26:50] ERROR | 'LocalAIEngine' object has no attribute 'MAX_RETRY_ROUNDS'
+[14:27:01] INFO | IA Local: idioma de destino = pt
+[14:27:01] INFO | IA Local: idioma de origem = auto
+[14:27:03] ERROR | 'LocalAIEngine' object has no attribute 'MAX_RETRY_ROUNDS'
