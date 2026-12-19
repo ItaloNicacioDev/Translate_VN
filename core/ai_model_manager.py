@@ -815,7 +815,11 @@ class AIModelManager:
                 try:
                     # Download direto via HTTP do Hugging Face
                     file_url = f"https://huggingface.co/{entry.repo_id}/resolve/{revision or 'main'}/{filename}"
-                    file_resp = requests.get(file_url, stream=True, timeout=60)
+                    # timeout=(conexão, leitura): arquivos de peso podem ter
+                    # vários GB e uma leitura de 60s é curta em conexões lentas.
+                    file_resp = requests.get(
+                        file_url, stream=True, timeout=(30, 600)
+                    )
                     if file_resp.status_code != 200:
                         if atomic:
                             self._cleanup_temp(model_id)
@@ -1772,7 +1776,11 @@ class AIModelManager:
 
                 try:
                     file_url = f"https://huggingface.co/{repo_id}/resolve/{revision or 'main'}/{filename}"
-                    file_resp = requests.get(file_url, stream=True, timeout=60)
+                    # timeout=(conexão, leitura): arquivos de peso podem ter
+                    # vários GB e uma leitura de 60s é curta em conexões lentas.
+                    file_resp = requests.get(
+                        file_url, stream=True, timeout=(30, 600)
+                    )
                     if file_resp.status_code != 200:
                         if atomic:
                             self._cleanup_temp(f"custom:{repo_id}")
