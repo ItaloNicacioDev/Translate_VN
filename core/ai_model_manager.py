@@ -132,14 +132,22 @@ class AIModelManager:
 
     # Padrões mínimos de download seletivo para modelos M2M100 / CT2.
     # Baixa apenas o necessário para conversão: pesos PyTorch + config + tokenizer.
+    # Inclui variantes de nomes usadas por diferentes modelos (ex.: M2M100 usa
+    # sentencepiece.bpe.model e tokenizer_config.json).
     DEFAULT_ALLOW_PATTERNS = [
         "pytorch_model.bin",
         "config.json",
+        "generation_config.json",
         "tokenizer.model",
         "tokenizer.json",
+        "tokenizer_config.json",
         "vocab.json",
         "special_tokens_map.json",
         "added_tokens.json",
+        "sentencepiece.bpe.model",
+        "sentencepiece.model",
+        "spiece.model",
+        "*.spm",
     ]
 
     # Catálogo de modelos suportados.
@@ -1349,6 +1357,12 @@ class AIModelManager:
                 cancel_event=cancel_event,
                 work_dir=str(final_dir.parent),  # mesmo volume do destino
             )
+            # Limpa arquivos originais baixados (não são mais necessários após conversão)
+            try:
+                shutil.rmtree(temp_dl_dir, ignore_errors=True)
+            except Exception:
+                pass
+            self._temp_dirs.pop(model_id, None)
             if not conv_result["ok"]:
                 return conv_result
 
