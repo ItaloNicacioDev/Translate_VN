@@ -1628,12 +1628,65 @@ class AIModelManager:
             return model_id
         return None
 
+    # Nomes de idioma por extenso (e. "spanish", "portuguese") que o
+    # banco de projeto ou o usuário podem informar. O M2M100 só aceita
+    # códigos curtos ("es", "pt"), então normalizamos antes de consultar
+    # o mapa. Sem isso, "spanish" não bate em nada e o motor caía no
+    # fallback "en", traduzindo espanhol como se fosse inglês.
+    _LANGUAGE_NAMES = {
+        # português
+        "portuguese": "pt", "portugues": "pt", "português": "pt",
+        "pt_br": "pt", "pt-br": "pt", "pt_br": "pt", "brazilian": "pt",
+        "br": "pt",
+        # espanhol
+        "spanish": "es", "espanhol": "es", "español": "es", "castellano": "es",
+        # inglês
+        "english": "en", "ingles": "en", "inglês": "en",
+        # francês
+        "french": "fr", "francês": "fr", "frances": "fr",
+        # alemão
+        "german": "de", "alemão": "de", "alemao": "de",
+        # italiano
+        "italian": "it", "italiano": "it",
+        # japonês
+        "japanese": "ja", "japones": "ja", "japonês": "ja",
+        # coreano
+        "korean": "ko", "coreano": "ko",
+        # chinês
+        "chinese": "zh", "chinês": "zh", "chines": "zh",
+        # russo
+        "russian": "ru", "russo": "ru",
+        # árabe
+        "arabic": "ar", "arabe": "ar", "árabe": "ar",
+        # hindi
+        "hindi": "hi",
+        # turco
+        "turkish": "tr", "turco": "tr",
+        # polaco
+        "polish": "pl", "polaco": "pl",
+        # ucraniano
+        "ukrainian": "uk", "ucraniano": "uk",
+        # vietnamita
+        "vietnamese": "vi", "vietnamita": "vi",
+        # tailandês
+        "thai": "th", "tailandes": "th", "tailandês": "th",
+        # indonésio
+        "indonesian": "id", "indonesio": "id", "indonésio": "id",
+    }
+
     # --------------------------------------------------------------
     # Mapeamento de códigos de idioma para M2M100
     # --------------------------------------------------------------
     @classmethod
     def to_m2m100_code(cls, lang: str) -> Optional[str]:
-        return cls.M2M100_CODE_MAP.get(lang)
+        if not lang:
+            return None
+        key = str(lang).strip().lower()
+        # Código direto já no mapa (ex: "es", "pt", "pt_BR", "auto").
+        if key in cls.M2M100_CODE_MAP:
+            return cls.M2M100_CODE_MAP[key]
+        # Nome por extenso (ex: "spanish" -> "es").
+        return cls._LANGUAGE_NAMES.get(key)
 
     @classmethod
     def supported_languages(cls) -> List[str]:
