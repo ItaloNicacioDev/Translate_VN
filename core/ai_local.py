@@ -79,6 +79,13 @@ class LocalAIEngine(TranslationEngine):
     engine_label = "IA Local (Offline)"
     needs_config = True  # requer modelo instalado e selecionado
 
+    # Parâmetros exigidos pelo harness de progresso da GUI
+    # (_translate_with_progress em gui_api.py). Definidos explicitamente
+    # aqui para garantir que existam na instância mesmo que a herança de
+    # TranslationEngine não os exponha como esperado.
+    MAX_RETRY_ROUNDS: int = 1
+    RETRY_BACKOFF_SECONDS: List[float] = [2, 5, 15, 30]
+
     # Inferência em lote nativa via CTranslate2: o harness da GUI chama
     # translate_list() em vez de uma chamada por linha.
     supports_batched_translation = True
