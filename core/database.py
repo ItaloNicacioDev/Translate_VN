@@ -324,6 +324,18 @@ class Database:
             ("", "pending", dialogue_id)
         )
 
+    def reset_all_translations(self, project_id: int) -> int:
+        """Marca TODOS os diálogos do projeto como 'pending' e limpa o
+        campo 'translated', permitindo re-tradução completa (útil quando
+        o idioma de origem foi corrigido e as traduções anteriores estão
+        com lixo/idioma errado). Retorna a quantidade de linhas afetadas."""
+
+        self.execute(
+            "UPDATE dialogues SET translated=?, status=? WHERE project_id=?",
+            ("", "pending", project_id)
+        )
+        return self.cursor.rowcount
+
     # ===================================================
     # Idiomas (CRUD)
     # ===================================================
