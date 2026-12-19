@@ -531,6 +531,7 @@
         <button class="pill-btn" onclick="nav('providers')"><span data-i18n="nav_providers">Provedores de Tradução</span> <span class="arrow">&rarr;</span></button>
         <button class="pill-btn" onclick="openPluginModal()"><span data-i18n="nav_plugins">Plugins</span> <span class="arrow" id="pluginHomeCount"></span></button>
         <button class="pill-btn" onclick="nav('config')"><span data-i18n="nav_config">Configurações</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('profiles')"><span data-i18n="nav_profiles">Biblioteca de Perfis</span> <span class="arrow">&rarr;</span></button>
         <button class="pill-btn" onclick="openAboutModal()"><span data-i18n="nav_about">Sobre</span> <span class="arrow">ℹ</span></button>
         <button class="pill-btn ghost" onclick="sairApp()" data-i18n="nav_exit">SAIR</button>
       </div>
@@ -953,6 +954,66 @@
     </div>
   </section>
 
+  <!-- BIBLIOTECA DE PERFIS DE CRIADORES -->
+  <section class="screen" id="screen-profiles">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="profiles_title">Biblioteca de Perfis de Criadores</h2>
+      </div>
+
+      <p class="section-desc" data-i18n="profiles_hint">Perfis aprendidos automaticamente de criadores de VNs Ren'Py.</p>
+
+      <div class="stats-row" style="margin:16px 0;display:flex;gap:16px;">
+        <div class="stat-card">
+          <div class="stat-value" id="profilesStatTotal" data-i18n="profiles_stats_total">Total de perfis</div>
+          <div class="stat-label" id="profilesStatTotalVal">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="profilesStatRecognized" data-i18n="profiles_stats_recognized">Total de VNs reconhecidas</div>
+          <div class="stat-label" id="profilesStatRecognizedVal">0</div>
+        </div>
+      </div>
+
+      <div class="profiles-list" id="profilesList">
+        <p style="color:var(--text-faint);font-style:italic;">Carregando perfis...</p>
+      </div>
+
+      <div class="profiles-detail" id="profilesDetail" style="display:none;margin-top:24px;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--bg-panel-raised);">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
+          <div>
+            <h3 id="detailProfileName" style="margin:0 0 4px 0;color:var(--text-primary);"></h3>
+            <p id="detailProfileId" style="margin:0;font-size:11px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;"></p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn ghost" onclick="editarPerfilNome()" data-i18n="profiles_rename">Renomear</button>
+            <button class="btn danger" onclick="excluirPerfilAtual()" data-i18n="profiles_delete">Excluir</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:24px;">
+          <div style="flex:1;">
+            <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Fingerprint do criador</p>
+            <pre id="detailFingerprint" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:200px;"></pre>
+          </div>
+          <div style="flex:1;">
+            <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Estrutura de tradução</p>
+            <pre id="detailTranslation" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:200px;"></pre>
+          </div>
+        </div>
+        <div style="margin-top:16px;">
+          <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Regras de instalação</p>
+          <pre id="detailInstall" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:150px;"></pre>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;color:var(--text-muted);font-size:11px;">
+          <span><strong data-i18n="profiles_created_at">Criado em:</strong> <span id="detailCreatedAt">—</span></span>
+          <span><strong data-i18n="profiles_last_used">Último uso:</strong> <span id="detailLastUsed">—</span></span>
+          <span><strong data-i18n="profiles_games">VNs reconhecidas:</strong> <span id="detailGamesRecognized">0</span></span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
   <!-- PROJETO -->
   <section class="screen" id="screen-project">
     <div class="project-shell">
@@ -1195,7 +1256,9 @@
     projects: [],
     reviewFilter: null,
     enginesData: null,
-    localModels: null
+    localModels: null,
+    creatorProfiles: [],
+    selectedProfileId: null
   };
 
   // Textos da interface (PT/EN). Não confundir com state.languages,
@@ -1340,7 +1403,17 @@
       ai_local_ready:'IA Local: pronta para uso.',
       ai_local_not_installed:'IA Local: habilitada, mas nenhum modelo instalado.',
       ai_local_disabled:'IA Local: desabilitada.',
-    },
+      // Biblioteca de Perfis de Criadores
+      nav_profiles:'Biblioteca de Perfis', profiles_title:'Biblioteca de Perfis de Criadores',
+      profiles_hint:'Perfis aprendidos automaticamente de criadores de VNs Ren\'Py. Usados para organizar traduções de novos jogos do mesmo desenvolvedor.',
+      profiles_empty:'Nenhum perfil de criador cadastrado ainda.',
+      profiles_created_at:'Criado em', profiles_last_used:'Último uso', profiles_games:'VNs reconhecidas',
+      profiles_engine:'Engine', profiles_view:'Ver detalhes', profiles_rename:'Renomear', profiles_delete:'Excluir',
+      profiles_confirm_delete:'Tem certeza que deseja excluir o perfil "{nome}"? Esta ação não pode ser desfeita.',
+      profiles_match_found:'Perfil de criador encontrado: {nome}.',
+      profiles_match_created:'Nenhum perfil encontrado. Criando nova análise de estrutura...',
+      profiles_adapting:'Adaptando regras de organização do perfil...',
+      profiles_stats_total:'Total de perfis', profiles_stats_recognized:'Total de VNs reconhecidas',
     en: {
       home_title:'Welcome', home_subtitle:"Your Ren'Py visual novel translation studio.",
       nav_new:'New project', nav_open:'Open project', nav_list:'List projects', nav_langs:'Languages',
@@ -1391,6 +1464,17 @@
       feedback_send:'Open issue →', feedback_empty:'Write your message before sending.',
       update_pill:'Update available', update_title:'New update available',
       update_later:'Later', update_download_install:'Download and install',
+      // Biblioteca de Perfis de Criadores
+      nav_profiles:'Creator Profiles', profiles_title:'Creator Profile Library',
+      profiles_hint:'Profiles automatically learned from Ren\'Py VN creators. Used to organize translations of new games from the same developer.',
+      profiles_empty:'No creator profiles registered yet.',
+      profiles_created_at:'Created at', profiles_last_used:'Last used', profiles_games:'VNs recognized',
+      profiles_engine:'Engine', profiles_view:'View details', profiles_rename:'Rename', profiles_delete:'Delete',
+      profiles_confirm_delete:'Are you sure you want to delete profile "{nome}"? This action cannot be undone.',
+      profiles_match_found:'Creator profile found: {nome}.',
+      profiles_match_created:'No profile found. Creating new structure analysis...',
+      profiles_adapting:'Adapting profile organization rules...',
+      profiles_stats_total:'Total profiles', profiles_stats_recognized:'Total VNs recognized',
       update_downloading:'Downloading…', update_restart_install:'Restart and install now',
       update_ready_label:'Ready! Click "Restart and install now".',
       update_confirm_restart:'Translate VN will close and reopen automatically to finish updating. Continue?',
@@ -1780,6 +1864,9 @@
     if(id==='groq-config'){
       loadGroqConfig();
     }
+    if(id==='profiles'){
+      loadCreatorProfiles();
+    }
     window.scrollTo({top:0,behavior:'smooth'});
   }
 
@@ -1830,6 +1917,112 @@
     if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
     await callApi('delete_project', nome);
     await loadProjects();
+  }
+
+  // ---------- BIBLIOTECA DE PERFIS DE CRIADORES ----------
+  state.selectedProfileId = null;
+
+  async function loadCreatorProfiles(){
+    const result = await callApi('list_creator_profiles');
+    if(result) state.creatorProfiles = result;
+    renderCreatorProfiles();
+    loadCreatorProfileStats();
+  }
+
+  async function loadCreatorProfileStats(){
+    const result = await callApi('creator_profile_stats');
+    if(result){
+      document.getElementById('profilesStatTotalVal').textContent = result.total_profiles || 0;
+      document.getElementById('profilesStatRecognizedVal').textContent = result.total_games_recognized || 0;
+    }
+  }
+
+  function renderCreatorProfiles(){
+    const wrap = document.getElementById('profilesList');
+    const lista = state.creatorProfiles || [];
+    if(!lista.length){
+      wrap.innerHTML = `<p class="plugin-empty">${tr('profiles_empty')}</p>`;
+      return;
+    }
+    wrap.innerHTML = lista.map(p => `
+      <div class="list-row" style="cursor:pointer;" onclick="selectProfile('${p.profile_id}')">
+        <div class="meta">
+          <strong>${escapeHtml(p.profile_name)}</strong>
+          <span>${p.engine} · ${tr('profiles_games')}: ${p.games_recognized || 0}</span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn ghost" onclick="event.stopPropagation(); renomearPerfil('${p.profile_id}', '${escapeHtml(p.profile_name)}')">${tr('profiles_rename')}</button>
+          <button class="btn danger" onclick="event.stopPropagation(); confirmarExcluirPerfil('${p.profile_id}', '${escapeHtml(p.profile_name)}')">${tr('profiles_delete')}</button>
+        </div>
+      </div>`).join('');
+  }
+
+  async function selectProfile(profileId){
+    state.selectedProfileId = profileId;
+    const result = await callApi('get_creator_profile', profileId);
+    if(!result) return;
+    const p = result;
+
+    document.getElementById('profilesList').style.display = 'none';
+    const detail = document.getElementById('profilesDetail');
+    detail.style.display = 'block';
+
+    document.getElementById('detailProfileName').textContent = p.profile_name || '';
+    document.getElementById('detailProfileId').textContent = p.profile_id || '';
+    document.getElementById('detailCreatedAt').textContent = p.metadata?.created_at || '—';
+    document.getElementById('detailLastUsed').textContent = p.metadata?.last_used || '—';
+    document.getElementById('detailGamesRecognized').textContent = p.metadata?.games_recognized || 0;
+
+    const fp = p.creator_fingerprint || {};
+    document.getElementById('detailFingerprint').textContent = JSON.stringify(fp, null, 2);
+    const ts = p.translation_structure || {};
+    document.getElementById('detailTranslation').textContent = JSON.stringify(ts, null, 2);
+    const ir = p.installation_rules || {};
+    document.getElementById('detailInstall').textContent = JSON.stringify(ir, null, 2);
+  }
+
+  async function confirmarExcluirPerfil(profileId, profileName){
+    if(!confirm(tr('profiles_confirm_delete').replace('{nome}', profileName))) return;
+    const result = await callApi('delete_creator_profile', profileId);
+    if(result){
+      state.selectedProfileId = null;
+      document.getElementById('profilesList').style.display = 'block';
+      document.getElementById('profilesDetail').style.display = 'none';
+      await loadCreatorProfiles();
+      await loadCreatorProfileStats();
+    }
+  }
+
+  async function excluirPerfilAtual(){
+    if(!state.selectedProfileId) return;
+    const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
+    const nome = p ? p.profile_name : state.selectedProfileId;
+    await confirmarExcluirPerfil(state.selectedProfileId, nome);
+  }
+
+  async function renomearPerfil(profileId, currentName){
+    const novoNome = prompt(tr('profiles_rename') + ':\nNome atual: ' + currentName, currentName);
+    if(!novoNome || novoNome.trim() === currentName) return;
+    const result = await callApi('rename_creator_profile', profileId, novoNome.trim());
+    if(result){
+      await loadCreatorProfiles();
+      await loadCreatorProfileStats();
+      if(state.selectedProfileId === profileId){
+        selectProfile(profileId);
+      }
+    }
+  }
+
+  async function editarPerfilNome(){
+    if(!state.selectedProfileId) return;
+    const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
+    if(!p) return;
+    await renomearPerfil(state.selectedProfileId, p.profile_name);
+  }
+
+  function escapeHtml(text){
+    if(!text) return '';
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
   async function loadProjects(){
@@ -2859,6 +3052,20 @@
           break;
         case 'extrair':
           result = await callApi('extract');
+
+          if(result && result.creator_profile){
+            const cp = result.creator_profile;
+            const msg = state.uiLang === 'pt'
+              ? cp.message
+              : (cp.message || '');
+            if(cp.action === 'matched'){
+              appendLogLine(`🎯 ${msg}`, 'info');
+            } else if(cp.action === 'created'){
+              appendLogLine(`🆕 ${msg}`, 'info');
+            } else {
+              appendLogLine(`ℹ️ ${msg}`, 'info');
+            }
+          }
           break;
         case 'ler':
           result = await callApi('index_dialogues');
