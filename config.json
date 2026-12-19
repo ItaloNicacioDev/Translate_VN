@@ -37,5 +37,6 @@
         "batch_size": 8,
         "source_language": "auto",
         "target_language": "pt"
-    }
+    },
+    "translation_cache_folder": "E:\\BACKUP DAVINCI"
 }
