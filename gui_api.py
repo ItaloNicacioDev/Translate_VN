@@ -653,6 +653,21 @@ class Api:
 
         return self._wrap(_cancel, lock=False)
 
+    def reset_all_translations(self):
+        """Marca todos os diálogos do projeto atual como 'pending'
+        para permitir re-tradução completa."""
+
+        def _reset():
+            project = self._require_current_project()
+            count = self.project_manager.reset_all_translations(project["id"])
+            self.logger.info(
+                f"{count} diálogo(s) do projeto '{project['name']}' "
+                "marcado(s) como pendente para re-tradução."
+            )
+            return {"reset": count}
+
+        return self._wrap(_reset, lock=False)
+
     # ---------------------------------------------------
     # Harness de traducao com progresso/cancelamento, exclusivo
     # da GUI. NAO duplica a logica de protecao de tags/aspas nem
