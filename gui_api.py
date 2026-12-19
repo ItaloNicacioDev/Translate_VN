@@ -182,9 +182,17 @@ class Api:
         # ===================================================
         # Motores de IA (local e por API)
         # ===================================================
-        self.ai_local = LocalAIEngine()
+        # Pasta de cache de tradução definida pelo usuário (qualquer disco,
+        # ex: D:\). Quando vazia, usa o padrão do app (não polui C:\ apenas se
+        # o usuário escolher outro disco).
+        _cache_folder = (
+            self.project_manager.config.get("translation_cache_folder", "") or None
+        )
+        self.ai_local = LocalAIEngine(models_dir=_cache_folder)
         self.groq_api = GroqApiEngine()
-        self.model_manager = AIModelManager()
+        self.model_manager = AIModelManager(
+            models_dir=_cache_folder or "models"
+        )
 
         # Registry de engines disponíveis (intercambiáveis)
         self._engines: dict = {
@@ -422,7 +430,7 @@ class Api:
             info = self.detector.detect(project["game_path"])
 
             temp_folder = self.project_manager.get_temp_folder(
-                project["name"]
+                project["name"], cache_folder=self._translation_cache_folder()
             )
 
             warnings = self.extractor.extract_all(info, str(temp_folder))
@@ -438,7 +446,7 @@ class Api:
             project = self._require_current_project()
 
             temp_folder = self.project_manager.get_temp_folder(
-                project["name"]
+                project["name"], cache_folder=self._translation_cache_folder()
             )
 
             dialogues = self.parser.parse_project(str(temp_folder))
@@ -986,7 +994,7 @@ class Api:
                 )
 
             temp_folder = self.project_manager.get_temp_folder(
-                project["name"]
+                project["name"], cache_folder=self._translation_cache_folder()
             )
 
             exports_folder = self.project_manager.get_exports_folder(
@@ -1267,6 +1275,12 @@ class Api:
     # ===================================================
     # Configuracoes
     # ===================================================
+
+    def _translation_cache_folder(self) -> str | None:
+        """Retorna a pasta de cache de tradução definida pelo usuário (ou None)."""
+        return (
+            self.project_manager.config.get("translation_cache_folder", "") or None
+        )
 
     def get_settings(self):
 
