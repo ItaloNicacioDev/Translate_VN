@@ -1274,6 +1274,7 @@
       cl_010_5:'Deduplicação cross-file de strings duplicadas',
       created_on:'criado em', created_at_label:'Criado em', empty_projects:'Nenhum projeto encontrado.',
       add_open_label:'Abrir',
+      delete_project_label:'Excluir projeto', confirm_delete_project:'Tem certeza que deseja excluir o projeto "{nome}"? Esta ação não pode ser desfeita.',
       badge_default:'Padrão', make_default_btn:'Tornar padrão',
       alert_missing_fields:'Informe o nome do projeto e a pasta do jogo.',
       alert_goodbye:'Até a próxima sessão de tradução.',
@@ -1413,6 +1414,7 @@
       cl_010_5:'Cross-file deduplication of duplicate strings',
       created_on:'created on', created_at_label:'Created on', empty_projects:'No projects found.',
       add_open_label:'Open',
+      delete_project_label:'Delete project', confirm_delete_project:'Are you sure you want to delete project "{nome}"? This action cannot be undone.',
       badge_default:'Default', make_default_btn:'Set as default',
       alert_missing_fields:'Enter the project name and the game folder.',
       alert_goodbye:'See you at the next translation session.',
@@ -1824,6 +1826,12 @@
     abrirExistente(nome);
   }
 
+  async function excluirProjeto(nome){
+    if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
+    await callApi('delete_project', nome);
+    await loadProjects();
+  }
+
   async function loadProjects(){
     const list = await callApi('list_projects');
     if(list) state.projects = list;
@@ -1837,6 +1845,7 @@
       <div class="list-row">
         <div class="meta"><strong>${p.name}</strong><span>${p.engine} · ${tr('created_on')} ${formatDate(p.created_at)}</span></div>
         <button class="btn" onclick="abrirExistente('${p.name}')">${tr('add_open_label')}</button>
+        <button class="btn danger" onclick="excluirProjeto('${p.name}')">${tr('delete_project_label')}</button>
       </div>`).join('') : `<p class="plugin-empty">${tr('empty_projects')}</p>`;
   }
   function renderProjects(){
@@ -1847,7 +1856,7 @@
         <p>${p.engine} · v${p.version}</p>
         <span class="badge wip">${langName(p.language_original) || '—'} &rarr; ${langName(p.language_translation)}</span>
         <p style="margin-top:10px;">${tr('created_at_label')} ${formatDate(p.created_at)}</p>
-        <div style="margin-top:12px;"><button class="btn primary" onclick="abrirExistente('${p.name}')">${tr('add_open_label')}</button></div>
+        <div style="margin-top:12px;"><button class="btn primary" onclick="abrirExistente('${p.name}')">${tr('add_open_label')}</button> <button class="btn danger" onclick="excluirProjeto('${p.name}')">${tr('delete_project_label')}</button></div>
       </div>`).join('') : `<p class="plugin-empty">${tr('empty_projects')}</p>`;
   }
   async function abrirExistente(nome){
