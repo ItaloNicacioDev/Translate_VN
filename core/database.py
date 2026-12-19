@@ -483,6 +483,40 @@ class Database:
             now
         ))
 
+    def save_translation_memory_bulk(self, entries: list):
+        """Salva várias entradas de memória de tradução em UMA transação.
+
+        Cada chamada a save_translation_memory() faz um commit (fsync), o
+        que torna o salvamento de milhares de linhas muito lento -- era o
+        travamento visto ao cancelar uma tradução grande. Aqui usamos
+        executemany(), que faz um único commit para todas as entradas.
+
+        entries: lista de tuplas (original, translated, source_lang,
+        target_lang).
+        """
+        if not entries:
+            return
+
+        from datetime import datetime
+        now = datetime.now().isoformat()
+
+        params = [
+            (original, translated, source_lang, target_lang, 1, now, now)
+            for original, translated, source_lang, target_lang in entries
+        ]
+
+        self.execute_many("""
+            INSERT INTO translation_memory(
+                original, translated, source_lang, target_lang,
+                usage_count, created_at, updated_at
+            )
+            VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(original, source_lang, target_lang) DO UPDATE SET
+                translated=excluded.translated,
+                usage_count=translation_memory.usage_count + 1,
+                updated_at=excluded.updated_at
+        """, params)
+
     def get_translation_memory(
         self,
         original: str,
