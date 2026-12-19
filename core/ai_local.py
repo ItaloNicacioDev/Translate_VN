@@ -36,7 +36,8 @@ from core.logger import Logger
 # Força CPU por padrão; o usuário pode optar por CUDA via config.
 DEFAULT_DEVICE = "cpu"
 DEFAULT_COMPUTE_TYPE = "int8"
-DEFAULT_BATCH_SIZE = 8
+DEFAULT_BATCH_SIZE = 16
+MIN_BATCH_SIZE = 16
 MAX_BATCH_SIZE = 32
 
 # Os parâmetros exigidos pelo harness de progresso da GUI
@@ -77,6 +78,14 @@ class LocalAIEngine(TranslationEngine):
     engine_id = "local"
     engine_label = "IA Local (Offline)"
     needs_config = True  # requer modelo instalado e selecionado
+
+    # Inferência em lote nativa via CTranslate2: o harness da GUI chama
+    # translate_list() em vez de uma chamada por linha.
+    supports_batched_translation = True
+    MAX_WORKERS = 1
+    REQUEST_DELAY_SECONDS = 0.0
+    BATCH_SIZE = 16
+    BATCH_PAUSE_SECONDS = 0.0
     config_fields = [
         "model_id",
         "device",
@@ -148,8 +157,9 @@ class LocalAIEngine(TranslationEngine):
             m2m_code = AIModelManager.to_m2m100_code(lang)
             return m2m_code or lang
         except Exception:
-            # Sem langdetect instalado: não inventa. Devolve unknown.
-            return "unknown"
+            # Sem langdetect instalado: usa heurística de script (CJK) e
+            # devolve unknown apenas se não houver indício confiável.
+            return self._guess_language_from_script(text) or "unknown"
 
     # --------------------------------------------------------------
     # Ciclo de vida do modelo
@@ -293,11 +303,26 @@ class LocalAIEngine(TranslationEngine):
         if model_path is None:
             return None
 
-        # Procura por arquivo SentencePiece
+        # Procura por arquivo SentencePiece. Modelos instalados antes da
+        # correção do copy de tokenizer podem não ter o arquivo; nesse caso
+        # buscamos apenas o tokenizer do repositório do catálogo.
         sp_model = list(model_path.glob("*.model")) + list(
             model_path.glob("**/*.model")
         )
+        if not sp_model:
+            entry = AIModelManager.CATALOG.get(
+                self._model_id or "m2m100_418m_int8"
+            )
+            if entry is not None:
+                sp_model_path = self.model_manager.ensure_tokenizer_files(
+                    entry.repo_id, model_path
+                )
+                sp_model = [sp_model_path] if sp_model_path else []
+
         if sp_model:
+            sp_model.sort(
+                key=lambda p: 0 if p.name == "sentencepiece.bpe.model" else 1
+            )
             try:
                 import sentencepiece as spm  # type: ignore
                 sp = spm.SentencePieceProcessor()
@@ -328,9 +353,28 @@ class LocalAIEngine(TranslationEngine):
         if tok is None:
             return " ".join(tokens)
         kind, sp = tok
+        # O M2M100 devolve o token de idioma alvo no início da hipótese.
+        # Ele não faz parte do texto traduzido e precisa ser removido.
+        clean = [t for t in tokens if not re.fullmatch(r"__[A-Za-z_]+__", t)]
         if kind == "sentencepiece":
-            return sp.decode(tokens)
-        return " ".join(tokens)
+            return sp.decode(clean)
+        return " ".join(clean)
+
+    @staticmethod
+    def _m2m_lang_token(code: str) -> str:
+        """Token de idioma usado pelo M2M100 no CT2 (ex.: pt -> __pt__)."""
+        return f"__{code}__"
+
+    @staticmethod
+    def _guess_language_from_script(text: str) -> Optional[str]:
+        """Heurística rápida para idiomas CJK quando langdetect não está instalado."""
+        if re.search(r"[\u3040-\u30ff]", text):      # Hiragana/Katakana
+            return "ja"
+        if re.search(r"[\uac00-\ud7af]", text):      # Hangul
+            return "ko"
+        if re.search(r"[\u4e00-\u9fff]", text):      # Han (Chinese)
+            return "zh"
+        return None
 
     # --------------------------------------------------------------
     # Tradução unitária
@@ -355,18 +399,19 @@ class LocalAIEngine(TranslationEngine):
             return text, False
 
         try:
-            tokens = self._tokenize(protected_text)
-            if not tokens:
+            pieces = self._tokenize(protected_text)
+            if not pieces:
                 return text, True
 
-            # M2M100 exige o token de idioma alvo como prefixo no decoder
-            # (depende da versão do modelo CT2). Usamos target_prefix se
-            # o modelo suportar.
+            # M2M100 exige o token de idioma de origem no início da sequência
+            # e o token de idioma alvo como prefixo do decoder. No vocabulário
+            # do CT2 esses tokens são "__ja__", "__pt__", etc.
+            tokens = [self._m2m_lang_token(source)] + pieces
             result = self._model.translate_batch(
                 [tokens],
                 batch_type="tokens",
                 max_batch_size=self._batch_size,
-                target_prefix=[[target]] if target else None,
+                target_prefix=[[self._m2m_lang_token(target)]],
             )[0]
 
             best = result.hypotheses[0]
@@ -418,25 +463,46 @@ class LocalAIEngine(TranslationEngine):
                     protected_batch.append(pt)
                     protected_lists.append(pl)
 
-            # Tokeniza
-            token_batch = [self._tokenize(t) for t in protected_batch]
+            # Tokeniza apenas linhas não vazias (adiciona token de idioma
+            # de origem por linha). Mantemos o índice original para remontar
+            # o resultado na ordem correta.
+            token_batch = []
+            valid_indices = []
+            for i, t in enumerate(protected_batch):
+                if not t or not t.strip():
+                    continue
+                source = self._resolve_m2m_code(self._source_language, t)
+                pieces = self._tokenize(t)
+                token_batch.append([self._m2m_lang_token(source)] + pieces)
+                valid_indices.append(i)
 
             try:
-                batch_results = self._model.translate_batch(
-                    token_batch,
-                    batch_type="tokens",
-                    max_batch_size=self._batch_size,
-                    target_prefix=[[target]] * len(token_batch) if target else None,
+                batch_results = (
+                    self._model.translate_batch(
+                        token_batch,
+                        batch_type="tokens",
+                        max_batch_size=self._batch_size,
+                        target_prefix=[
+                            [self._m2m_lang_token(target)] for _ in token_batch
+                        ],
+                    )
+                    if token_batch
+                    else []
                 )
 
-                for i, result in enumerate(batch_results):
-                    if not protected_batch[i] or not protected_batch[i].strip():
-                        results.append((batch[i], True))
-                        continue
+                translated_by_index: Dict[int, Tuple[str, bool]] = {}
+                for j, result in enumerate(batch_results):
+                    i = valid_indices[j]
                     translated = self._detokenize(result.hypotheses[0])
                     translated = self.restore_renpy(translated, protected_lists[i])
-                    results.append((translated, True))
+                    translated_by_index[i] = (translated, True)
                     self.stats["translations_count"] += 1
+
+                for i, original in enumerate(batch):
+                    if i in translated_by_index:
+                        results.append(translated_by_index[i])
+                    else:
+                        results.append((original, True))
 
             except Exception as exc:
                 self.stats["last_error"] = str(exc)
@@ -479,7 +545,10 @@ class LocalAIEngine(TranslationEngine):
         if lang == "auto" or not lang:
             detected = self.detect_language(text)
             code = AIModelManager.to_m2m100_code(detected)
-            return code or "en"
+            if code:
+                return code
+            guessed = self._guess_language_from_script(text)
+            return AIModelManager.to_m2m100_code(guessed) or "en"
         code = AIModelManager.to_m2m100_code(lang)
         return code or "en"
 
@@ -505,6 +574,15 @@ class LocalAIEngine(TranslationEngine):
         self._batch_size = int(
             config.get("batch_size", DEFAULT_BATCH_SIZE)
         )
+        # Lotes muito pequenos tornam a tradução local drasticamente mais
+        # lenta (uma chamada CTranslate2 por poucas linhas). Mantemos um
+        # mínimo seguro em CPU; o modelo INT8 de 418M cabe tranquilamente.
+        if self._device == "cpu" and self._batch_size < MIN_BATCH_SIZE:
+            self.logger.info(
+                f"IA Local: batch_size {self._batch_size} elevado para "
+                f"{MIN_BATCH_SIZE} para melhor desempenho em CPU."
+            )
+            self._batch_size = MIN_BATCH_SIZE
         # Limita batch para não estourar RAM
         if self._batch_size > MAX_BATCH_SIZE:
             self._batch_size = MAX_BATCH_SIZE
