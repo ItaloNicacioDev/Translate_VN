@@ -1914,9 +1914,15 @@
   }
 
   async function excluirProjeto(nome){
-    if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
-    await callApi('delete_project', nome);
-    await loadProjects();
+    try{
+      if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
+      await callApi('delete_project', nome);
+      await loadProjects();
+      renderProjects();
+    }catch(e){
+      alert('Erro ao excluir projeto: ' + String(e));
+      console.error(e);
+    }
   }
 
   // ---------- BIBLIOTECA DE PERFIS DE CRIADORES ----------
