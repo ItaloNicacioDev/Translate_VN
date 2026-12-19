@@ -1,0 +1,2673 @@
+"""
+gui_api.py
+
+Ponte entre a interface (ui/index.html, rodando dentro do
+pywebview) e o codigo Python que ja existe e ja funciona
+(core/, engine/). NENHUMA classe original foi alterada -- este
+arquivo so' importa e orquestra, exatamente como o main.py (CLI)
+ja fazia.
+
+Cada metodo publico da classe Api fica acessivel no JavaScript
+como `pywebview.api.nome_do_metodo(args)`, retornando uma Promise.
+"""
+
+import json
+import logging
+import threading
+import sqlite3
+import subprocess
+import sys
+import time
+import concurrent.futures
+from pathlib import Path
+from typing import Optional, Dict, List, Any
+
+# ===========================================================
+# core/tool_manager.py e engine/renpy/extractor.py (existentes,
+# intocados) chamam o unrpyc via subprocess.run(). Quando o
+# processo pai tem um console (o CLI), o processo filho so'
+# usa/compartilha esse mesmo console. Mas a GUI roda em modo
+# --windowed, sem console nenhum -- e quando um programa de
+# linha de comando e' chamado a partir dali, o Windows cria uma
+# janela preta de console SO' PRA ELE, do nada.
+#
+# Em vez de alterar tool_manager.py/extractor.py, "religamos"
+# aqui o subprocess.Popen (que e' o que subprocess.run usa por
+# baixo dos panos) pra sempre pedir ao Windows que nao crie essa
+# janela. Isso vale pra qualquer chamada de processo externo
+# feita durante a execucao da GUI, sem tocar no codigo que ja
+# funciona no CLI.
+# ===========================================================
+
+if sys.platform == "win32":
+
+    _original_popen_init = subprocess.Popen.__init__
+
+    def _no_window_popen_init(self, *args, **kwargs):
+
+        flags = kwargs.get("creationflags", 0)
+
+        kwargs["creationflags"] = flags | subprocess.CREATE_NO_WINDOW
+
+        _original_popen_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _no_window_popen_init
+
+# ===========================================================
+# O pywebview executa cada chamada JS -> Python numa thread
+# interna diferente da thread principal (e as vezes diferente
+# entre uma chamada e outra). O sqlite3, por padrao, so' deixa
+# uma conexao ser usada na MESMA thread em que foi criada --
+# dai o erro "SQLite objects created in a thread can only be
+# used in that same thread".
+#
+# core/database.py (existente, e ja' funciona perfeitamente no
+# CLI, que roda tudo numa thread so') nao precisa ser alterado:
+# em vez disso, "religamos" aqui o sqlite3.connect para sempre
+# usar check_same_thread=False. Isso precisa acontecer ANTES de
+# qualquer Database() ser criado.
+# ===========================================================
+
+_original_sqlite_connect = sqlite3.connect
+
+
+def _threadsafe_sqlite_connect(*args, **kwargs):
+
+    kwargs.setdefault("check_same_thread", False)
+
+    return _original_sqlite_connect(*args, **kwargs)
+
+
+sqlite3.connect = _threadsafe_sqlite_connect
+
+from core.logger import Logger
+from core.project_manager import ProjectManager
+from core.config_manager import ConfigManager
+
+from engine.renpy.detector import RenPyDetector
+from engine.renpy.extractor import RenPyExtractor
+from engine.renpy.parser import RenPyParser
+from engine.renpy.compiler import RenPyCompiler
+from engine.renpy.patcher import RenPyPatcher
+
+from core.plugin_manager import PluginManager
+from core.updater import Updater
+from core.version import APP_VERSION
+
+# ===========================================================
+# Novos motores de IA (local e por API)
+# ===========================================================
+from core.translation_interface import TranslationEngine
+from core.ai_local import LocalAIEngine, PRIORITY_PAIRS
+from core.groq_api import GroqApiEngine
+from core.ai_model_manager import AIModelManager
+from core.credential_manager import credential_manager
+
+
+# ===========================================================
+# Handler de logging que empurra cada linha logada (pelo
+# Logger ja existente) para o painel de status da GUI, em
+# tempo real, via window.evaluate_js. Isso e' so' um "espiao"
+# anexado ao logger que ja existe -- core/logger.py continua
+# 100% intocado.
+# ===========================================================
+
+class GuiLogHandler(logging.Handler):
+
+    def __init__(self, get_window):
+
+        super().__init__()
+
+        self.get_window = get_window
+
+    def emit(self, record):
+
+        # Se o navegador HF esta ativo, nao tentamos evaluate_js
+        # na janela principal (o contexto JS pode ser da pagina externa).
+        if getattr(self, '_hf_browser_active', False):
+            return
+
+        window = self.get_window()
+
+        if window is None:
+            return
+
+        payload = json.dumps({
+            "level": record.levelname.lower(),
+            "message": record.getMessage()
+        })
+
+        try:
+            window.evaluate_js(
+                f"window.onBackendLog && window.onBackendLog({payload})"
+            )
+        except Exception:
+            pass
+
+
+def attach_gui_log_handler(get_window, api=None):
+    """Anexa o handler acima ao logger 'TranslateVN' que o
+    core/logger.py ja cria. So' precisa ser chamado uma vez.
+
+    Se 'api' for fornecido, o handler consegue verificar se o
+    navegador HF esta ativo e pular evaluate_js para evitar
+    JavascriptException.
+    """
+    logger = logging.getLogger("TranslateVN")
+    handler = GuiLogHandler(get_window)
+    if api is not None:
+        handler._hf_browser_active = getattr(api, '_hf_browser_active', False)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+
+
+# ===========================================================
+# Api exposta ao JavaScript
+# ===========================================================
+
+class Api:
+
+    def __init__(self):
+
+        self.logger = Logger()
+
+        self.project_manager = ProjectManager()
+
+        self.detector = RenPyDetector()
+        self.extractor = RenPyExtractor()
+        self.parser = RenPyParser()
+        self.compiler = RenPyCompiler()
+        self.patcher = RenPyPatcher()
+
+        # ===================================================
+        # Motores de IA (local e por API)
+        # ===================================================
+        # Pasta de cache de tradução definida pelo usuário (qualquer disco,
+        # ex: D:\). Quando vazia, usa o padrão do app (não polui C:\ apenas se
+        # o usuário escolher outro disco).
+        _cache_folder = (
+            self.project_manager.config.get("translation_cache_folder", "") or None
+        )
+        self.ai_local = LocalAIEngine(models_dir=_cache_folder)
+        self.groq_api = GroqApiEngine()
+        self.model_manager = AIModelManager(
+            models_dir=_cache_folder or "models"
+        )
+
+        # Registry de engines disponíveis (intercambiáveis)
+        self._engines: dict = {
+            "local": self.ai_local,
+            "groq": self.groq_api,
+        }
+
+        # Guarda o projeto (com id resolvido) atualmente aberto na
+        # tela de projeto, igual ao "project" que o main.py (CLI)
+        # ia passando de metodo em metodo.
+        # Precisa existir ANTES de _apply_saved_translation_engine(),
+        # que consulta os idiomas do projeto ao aplicar a configuracao
+        # salva do engine ativo.
+        self._current_project = None
+
+        # Engine ativo (determinado pela config salvada)
+        config = self.project_manager.config
+        self._active_engine_id = config.get("translation_engine", None)
+        if self._active_engine_id not in self._engines:
+            self._active_engine_id = None
+
+        # Aplica as configurações salvas de cada engine
+        self._apply_saved_translation_engine()
+
+        # ===================================================
+        # Inicializar gerenciador de plugins
+        # ===================================================
+        self.plugin_manager = PluginManager(
+            plugins_dir="plugins",
+            config_file="plugins/plugins_config.json",
+            logger=self.logger
+        )
+        
+        # Descobrir plugins instalados
+        self.plugin_manager.discover_plugins()
+        
+        # Ativar plugins que estavam ativados antes
+        for plugin_info in self.plugin_manager.list_plugins():
+            if plugin_info.metadata.enabled:
+                self.plugin_manager.enable_plugin(plugin_info.name)
+
+        # ===================================================
+        # Atualizacoes automaticas via GitHub Releases (ver
+        # core/updater.py). so' guarda a instancia aqui -- a
+        # checagem em segundo plano e' disparada pelo
+        # gui_main.py depois que a janela ja existe (ver
+        # start_background_update_check).
+        # ===================================================
+        self.updater = Updater()
+        self._update_info = None
+
+        # Serializa as chamadas RAPIDAS vindas do JS (CRUD de
+        # projetos/idiomas/dialogos): como o pywebview pode despachar
+        # cada clique numa thread diferente, este lock garante que
+        # duas dessas acoes nunca mexam no SQLite ao mesmo tempo (o
+        # sqlite3 aceita multi-thread com check_same_thread=False,
+        # mas nao e' seguro pra escritas concorrentes sem serializar).
+        #
+        # Acoes LONGAS (extrair, traduzir...) NAO usam este lock,
+        # senao segurariam ele o tempo inteiro e travariam qualquer
+        # outra chamada nesse meio tempo -- inclusive o botao de
+        # cancelar a traducao.
+        self._lock = threading.Lock()
+
+        # Preenchido depois de webview.create_window() (ver
+        # gui_main.py), pra podermos empurrar eventos pro JS
+        # (progresso da traducao) mesmo com a janela ainda nao
+        # existindo no momento em que o Api() e' construido.
+        self._window_getter = lambda: None
+
+        # Flag indicando se o navegador Hugging Face esta ativo na janela principal.
+        # Quando True, nao chamamos evaluate_js na janela principal porque o
+        # contexto JS foi substituido pela pagina externa.
+        self._hf_browser_active = False
+
+        # Setado quando uma traducao esta rodando, pra
+        # cancel_translation() poder sinalizar ela.
+        self._translate_cancel_event = None
+
+    def set_window_getter(self, get_window):
+
+        self._window_getter = get_window
+
+    def _push(self, event_name: str, payload: dict):
+        """Empurra um evento assincrono pro JS (fora do fluxo normal
+        de retorno de uma chamada da Api), tipo progresso de uma
+        acao longa em andamento.
+
+        Nao executa evaluate_js quando o navegador Hugging Face
+        esta ativo, pois o contexto JS da janela principal nao
+        e' mais o pywebview (foi substituido pela pagina externa
+        anteriormente). Isso evita JavascriptException.
+        """
+
+        # Se o navegador HF esta ativo, nao tentamos evaluate_js
+        # na janela principal (que pode estar mostrando o HF).
+        if self._hf_browser_active:
+            return
+
+        window = self._window_getter()
+
+        if window is None:
+            return
+
+        message = json.dumps(payload)
+
+        try:
+            window.evaluate_js(
+                f"window.{event_name} && window.{event_name}({message})"
+            )
+        except Exception:
+            pass
+
+    # -------------------------------------------------
+    # Helper interno: sempre devolve {"ok": bool, ...}
+    # pro JS nao precisar lidar com excecao/Promise-reject.
+    #
+    # lock=True (padrao): usado pelas chamadas rapidas de CRUD.
+    # lock=False: usado por acoes longas, que gerenciam elas
+    # mesmas quando precisam tocar o banco (ver translate()).
+    # -------------------------------------------------
+
+    def _wrap(self, fn, *args, lock=True, **kwargs):
+
+        try:
+
+            if lock:
+                with self._lock:
+                    data = fn(*args, **kwargs)
+            else:
+                data = fn(*args, **kwargs)
+
+            return {"ok": True, "data": data}
+
+        except Exception as error:
+
+            self.logger.error(str(error))
+
+            return {"ok": False, "error": str(error)}
+
+    # ===================================================
+    # Projetos
+    # ===================================================
+
+    def list_projects(self):
+
+        return self._wrap(self.project_manager.list_projects)
+
+    def new_project(self, name: str, game_path: str):
+
+        def _create():
+
+            info = self.detector.detect(game_path)
+
+            self.project_manager.create(
+                name=name,
+                engine=info["engine"],
+                version=info["version"],
+                game_path=info["root_path"],
+
+                # Idioma de origem detectado do jogo (config.language em
+
+                # options.rpy/gui.rpy). Serve de dica pro tradutor em vez
+
+                # de confiar apenas em "auto" para cada linha.
+
+                original_language=info.get("source_language") or "",
+
+                translation_language=self.project_manager.get_default_language()
+            )
+
+            # Diagnóstico só-leitura (dry_run) logo na criação do
+            # projeto: avisa cedo se o jogo já vem com algum conflito
+            # (ex: um mod/patch antigo deixou glitch.rpy + glitch_ren.py
+            # na mesma pasta) antes mesmo de gerar qualquer tradução.
+            # Não corrige nada aqui -- o usuário ainda não pediu isso.
+            from pathlib import Path
+            self._run_analyzer_plugins(
+                Path(info["root_path"]) / "game",
+                stage="criação do projeto",
+                dry_run=True,
+            )
+
+            project = self.project_manager.open(name)
+            # Marca como projeto corrente para que a app reconheça o
+            # recém-criado (sem isso o projeto ficava "órfano" na UI).
+            self._current_project = project
+            return project
+
+        return self._wrap(_create)
+
+    def open_project(self, name: str):
+
+        def _open():
+
+            project = self.project_manager.open(name)
+
+            project_id = self.project_manager.get_id(name)
+
+            if project_id is None:
+                raise RuntimeError(
+                    "Este projeto nao possui registro no banco de "
+                    "dados (foi criado por uma versao antiga?). "
+                    "Recrie o projeto."
+                )
+
+            project["id"] = project_id
+
+            self._current_project = project
+
+            return project
+
+        return self._wrap(_open)
+
+    def delete_project(self, name: str):
+
+        return self._wrap(self.project_manager.delete, name)
+
+    # ===================================================
+    # Fluxo do projeto (equivalente ao project_menu do CLI)
+    # ===================================================
+
+    def detect(self):
+
+        def _detect():
+
+            project = self._require_current_project()
+
+            return self.detector.detect(project["game_path"])
+
+        return self._wrap(_detect)
+
+    def extract(self):
+
+        def _extract():
+
+            project = self._require_current_project()
+
+            info = self.detector.detect(project["game_path"])
+
+            temp_folder = self.project_manager.get_temp_folder(
+                project["name"], cache_folder=self._translation_cache_folder()
+            )
+
+            warnings = self.extractor.extract_all(info, str(temp_folder))
+
+            return {"temp_folder": str(temp_folder), "warnings": warnings}
+
+        return self._wrap(_extract)
+
+    def index_dialogues(self):
+
+        def _index():
+
+            project = self._require_current_project()
+
+            temp_folder = self.project_manager.get_temp_folder(
+                project["name"], cache_folder=self._translation_cache_folder()
+            )
+
+            dialogues = self.parser.parse_project(str(temp_folder))
+
+            if not dialogues:
+                raise RuntimeError(
+                    "Nenhum dialogo encontrado. Extraia os arquivos "
+                    "primeiro."
+                )
+
+            saved = self.project_manager.save_dialogues(
+                project["id"],
+                dialogues
+            )
+
+            return {"count": len(saved)}
+
+        return self._wrap(_index)
+
+    def translate(self):
+
+        def _translate():
+
+            with self._lock:
+                project = self._require_current_project()
+                dialogues = self.project_manager.load_dialogues(project["id"])
+
+            pending = [d for d in dialogues if d["status"] == "pending"]
+
+            if not pending:
+                raise RuntimeError(
+                    "Nenhum dialogo pendente. Indexe os dialogos primeiro."
+                )
+
+            target = project.get(
+                "language_translation", "pt_BR"
+            ).split("_")[0]
+
+            engine = self.get_active_engine()
+            if engine is None:
+                raise RuntimeError(
+                    "Nenhum motor de tradução selecionado. "
+                    "Escolha IA Local ou Groq API em Configurações."
+                )
+            engine.set_target_language(target)
+
+            # Idioma de ORIGEM detectado do projeto (ex: "en", "pt", "ja").
+
+            # Se o detector achou config.language no options.rpy/gui.rpy,
+
+            # usamos esse código direto. Senão, mantemos "auto" e o provedor
+
+            # (Google etc.) detecta por linha.
+
+            source = project.get("language_original") or "auto"
+
+            engine.set_source_language(source)
+
+            unique_texts = []
+            text_to_indices = {}
+
+            for index, dialogue in enumerate(pending):
+
+                text = dialogue["original"]
+
+                if text not in text_to_indices:
+                    text_to_indices[text] = []
+                    unique_texts.append(text)
+
+                text_to_indices[text].append(index)
+
+            # Idiomas do projeto para consultar/salvar na memória
+            memory_source = project.get("language_original") or None
+            memory_target = project.get("language_translation", "pt_BR").split("_")[0]
+
+            # ---------------------------------------------------------
+            # Memória de tradução: reaproveita strings já traduzidas
+            # em projetos anteriores para o mesmo par de idiomas.
+            # ---------------------------------------------------------
+            memory_hits = 0
+            memory_results = {}   # text -> (translated, True)
+            texts_to_translate = []  # textos ainda não na memória
+
+            for text in unique_texts:
+                cached = self.project_manager.get_translation_memory(
+                    text, memory_source, memory_target
+                )
+                if cached:
+                    memory_results[text] = (cached, True)
+                    memory_hits += 1
+                else:
+                    texts_to_translate.append(text)
+
+            if memory_hits:
+                self.logger.info(
+                    f"{memory_hits} string(es) reaproveitada(s) da "
+                    "memória de tradução (sem chamar o provedor)."
+                )
+
+            cancel_event = threading.Event()
+            self._translate_cancel_event = cancel_event
+
+            def _on_progress(success_count, total, eta_seconds):
+                self._push("onTranslateProgress", {
+                    "success_count": success_count,
+                    "total": total,
+                    "eta_seconds": eta_seconds
+                })
+
+            # Traduz apenas o que não está na memória
+            new_results = []
+            interrupted = False
+
+            if texts_to_translate:
+                try:
+                    new_results, interrupted = self._translate_with_progress(
+                        texts_to_translate,
+                        cancel_event=cancel_event,
+                        progress_callback=_on_progress
+                    )
+                finally:
+                    self._translate_cancel_event = None
+
+            # Junta memória + traduções novas, na ordem de unique_texts.
+            # Índice em dict (O(1)) em vez de list.index() (O(n)): com
+            # 16 mil textos o list.index() virava O(n²) e travava a GUI
+            # ao finalizar/cancelar.
+            new_index_by_text = {
+                text: i for i, text in enumerate(texts_to_translate)
+            }
+
+            results = []
+            for text in unique_texts:
+                if text in memory_results:
+                    results.append(memory_results[text])
+                else:
+                    idx = new_index_by_text[text]
+                    if idx < len(new_results):
+                        results.append(new_results[idx])
+                    else:
+                        results.append((text, False))
+
+            # Salva as traduções novas na memória para reaproveitamento
+            # futuro. UM commit só para todas (save_translation_memory_bulk)
+            # -- salvar uma a uma travava a GUI por vários segundos ao
+            # cancelar uma tradução grande.
+            memory_entries = [
+                (text, translated, memory_source, memory_target)
+                for text, (translated, ok) in zip(
+                    texts_to_translate, new_results
+                )
+                if ok and translated
+            ]
+            if memory_entries:
+                self.project_manager.save_translation_memory_bulk(
+                    memory_entries
+                )
+                self.logger.info(
+                    f"{len(memory_entries)} string(es) salva(s) na memória "
+                    "de tradução (1 commit)."
+                )
+
+            updates = []
+
+            for text, (translated, ok) in zip(unique_texts, results):
+
+                if not ok:
+                    continue
+
+                for pending_index in text_to_indices[text]:
+
+                    dialogue = pending[pending_index]
+
+                    updates.append(
+                        (translated, "translated", dialogue["id"])
+                    )
+
+            if updates:
+
+                with self._lock:
+                    self.project_manager.update_dialogues_translations_bulk(
+                        updates
+                    )
+
+            return {
+                "translated": len(updates),
+                "pending_remaining": len(pending) - len(updates),
+                "interrupted": interrupted,
+                "memory_hits": memory_hits
+            }
+
+        return self._wrap(_translate, lock=False)
+
+    def cancel_translation(self):
+
+        def _cancel():
+
+            if self._translate_cancel_event is None:
+                raise RuntimeError("Nenhuma traducao em andamento.")
+
+            self._translate_cancel_event.set()
+
+            return {"cancelling": True}
+
+        return self._wrap(_cancel, lock=False)
+
+    def reset_all_translations(self):
+        """Marca todos os diálogos do projeto atual como 'pending'
+        para permitir re-tradução completa."""
+
+        def _reset():
+            project = self._require_current_project()
+            count = self.project_manager.reset_all_translations(project["id"])
+            self.logger.info(
+                f"{count} diálogo(s) do projeto '{project['name']}' "
+                "marcado(s) como pendente para re-tradução."
+            )
+            return {"reset": count}
+
+        return self._wrap(_reset, lock=False)
+
+    # ---------------------------------------------------
+    # Harness de traducao com progresso/cancelamento, exclusivo
+    # da GUI. NAO duplica a logica de protecao de tags/aspas nem
+    # a logica de traducao em si -- isso continua 100% dentro de
+    # self.translator.translate(texto), que e' exatamente o mesmo
+    # metodo unitario que core/translator.py (INTOCADO) ja usa
+    # por baixo dos panos no translate_list() do CLI. Aqui so'
+    # reimplementamos a camada de paralelismo/retentativa/
+    # progresso por cima dele, reaproveitando as MESMAS constantes
+    # publicas da classe (MAX_WORKERS, BATCH_SIZE etc.), pra manter
+    # o mesmo comportamento e ritmo que o CLI ja usa.
+    # ---------------------------------------------------
+
+    def _translate_with_progress(self, texts, cancel_event, progress_callback):
+
+        total = len(texts)
+
+        results = [None] * total
+        pending_indices = list(range(total))
+
+        round_number = 0
+        start_time = time.time()
+        success_count = 0
+        interrupted = False
+
+        engine = self.get_active_engine()
+
+        while pending_indices and round_number <= engine.MAX_RETRY_ROUNDS:
+
+            if cancel_event is not None and cancel_event.is_set():
+                interrupted = True
+                break
+
+            if round_number > 0:
+
+                wait = engine.RETRY_BACKOFF_SECONDS[
+                    min(round_number - 1, len(engine.RETRY_BACKOFF_SECONDS) - 1)
+                ]
+
+                self.logger.warning(
+                    f"Retentando {len(pending_indices)} linha(s) que "
+                    f"falharam (tentativa {round_number + 1}), "
+                    f"aguardando {wait}s antes de continuar..."
+                )
+
+                # Espera em fatias curtas: se o usuario cancelar durante
+                # o backoff, nao continua dormindo ate o fim do intervalo.
+                deadline = time.time() + wait
+                while time.time() < deadline:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    time.sleep(min(0.25, max(0.0, deadline - time.time())))
+
+                if cancel_event is not None and cancel_event.is_set():
+                    interrupted = True
+                    break
+
+            use_batches = getattr(engine, "supports_batched_translation", False)
+
+            # Pedaços menores que o lote interno do motor: o cancelamento
+            # só é sentido entre pedaços, então limitamos o tempo máximo
+            # de espera sem perder velocidade (16 frases é o ponto ótimo
+            # em CPU com M2M100 INT8).
+            chunk_size = max(
+                min(
+                    max(getattr(engine, "BATCH_SIZE", 1), 1),
+                    max(getattr(engine, "BATCH_CHECK_SIZE", 16), 1),
+                ),
+                1,
+            )
+
+            if use_batches:
+                self.logger.info(
+                    f"Traduzindo {len(pending_indices)} texto(s) "
+                    f"(lotes de {chunk_size})..."
+                )
+            else:
+                self.logger.info(
+                    f"Traduzindo {len(pending_indices)} texto(s) "
+                    f"({engine.MAX_WORKERS} em paralelo)..."
+                )
+
+            still_pending = []
+            completed = 0
+            lock = threading.Lock()
+
+            def report_progress():
+                elapsed = time.time() - start_time
+                remaining_texts = total - success_count
+                eta_seconds = None
+                if success_count >= 5 and elapsed > 1:
+                    rate = success_count / elapsed
+                    eta_seconds = remaining_texts / rate if rate > 0 else None
+                if progress_callback is not None:
+                    try:
+                        progress_callback(success_count, total, eta_seconds)
+                    except Exception:
+                        pass
+
+            cancelled_this_round = False
+
+            # Motores que suportam inferência em lote (ex.: IA Local com
+            # CTranslate2) traduzem várias linhas de uma vez. Isso é muito
+            # mais rápido que uma chamada por linha e evita o delay artificial
+            # por texto, que só faz sentido para APIs com rate limit.
+            if use_batches:
+
+                for offset in range(0, len(pending_indices), chunk_size):
+
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.logger.warning(
+                            "Tradução cancelada. Abortando entre lotes."
+                        )
+                        cancelled_this_round = True
+                        interrupted = True
+                        break
+
+                    chunk_indices = pending_indices[
+                        offset:offset + chunk_size
+                    ]
+                    chunk_texts = [texts[i] for i in chunk_indices]
+                    chunk_results, _ = engine.translate_list(chunk_texts)
+
+                    # Aproveita o lote que já terminou, mesmo que o
+                    # cancelamento tenha chegado durante a inferência.
+                    # Antes essas linhas eram descartadas ("descartando o
+                    # lote em andamento") e o usuario nao via o progresso
+                    # feito ate ali.
+                    with lock:
+                        for i, (translated, ok) in zip(
+                            chunk_indices, chunk_results
+                        ):
+                            results[i] = (translated, ok)
+                            completed += 1
+                            if ok:
+                                success_count += 1
+                            else:
+                                still_pending.append(i)
+                        report_progress()
+
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.logger.warning(
+                            "Tradução cancelada. Lote concluído aproveitado; "
+                            "o restante fica pendente."
+                        )
+                        cancelled_this_round = True
+                        interrupted = True
+                        break
+
+            else:
+
+                def process(index):
+                    time.sleep(engine.REQUEST_DELAY_SECONDS)
+                    translated, ok = engine.translate(texts[index])
+                    return index, translated, ok
+
+                executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=engine.MAX_WORKERS
+                )
+
+                try:
+
+                    pending_futures = {
+                        executor.submit(process, index): index
+                        for index in pending_indices
+                    }
+
+                    while pending_futures:
+
+                        # Espera curta em vez de as_completed(): assim o
+                        # cancelamento é sentido em ~0,25s mesmo se a API
+                        # estiver demorando para responder.
+                        done, pending_futures = concurrent.futures.wait(
+                            pending_futures,
+                            timeout=0.25,
+                            return_when=concurrent.futures.FIRST_COMPLETED,
+                        )
+
+                        for future in done:
+
+                            index, translated, ok = future.result()
+
+                            results[index] = (translated, ok)
+
+                            with lock:
+
+                                completed += 1
+
+                                if ok:
+                                    success_count += 1
+                                else:
+                                    still_pending.append(index)
+
+                                report_progress()
+
+                                if (
+                                    engine.BATCH_PAUSE_SECONDS > 0
+                                    and completed % engine.BATCH_SIZE == 0
+                                    and completed != len(pending_indices)
+                                ):
+
+                                    self.logger.info(
+                                        f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
+                                        f"a cada {engine.BATCH_SIZE} linhas, "
+                                        "pra evitar bloqueio por uso excessivo..."
+                                    )
+
+                                    time.sleep(engine.BATCH_PAUSE_SECONDS)
+
+                        if cancel_event is not None and cancel_event.is_set():
+
+                            self.logger.warning(
+                                "Tradução cancelada. Tarefas pendentes "
+                                "abortadas; as concluídas são aproveitadas."
+                            )
+
+                            # wait=False: não congela a GUI esperando as
+                            # chamadas de API que já estavam em voo.
+                            executor.shutdown(
+                                wait=False, cancel_futures=True
+                            )
+
+                            cancelled_this_round = True
+
+                            interrupted = True
+
+                            break
+
+                    if not cancelled_this_round:
+                        executor.shutdown(wait=True)
+
+                except Exception:
+
+                    executor.shutdown(wait=False, cancel_futures=True)
+
+                    raise
+
+            pending_indices = still_pending
+            round_number += 1
+
+            if interrupted:
+                break
+
+        for index in range(total):
+
+            if results[index] is None:
+                results[index] = (texts[index], False)
+
+        total_elapsed = time.time() - start_time
+
+        failures = sum(1 for r in results if not r[1])
+
+        if interrupted:
+
+            self.logger.warning(
+                f"Tradução cancelada após {int(total_elapsed)}s. "
+                f"{success_count} de {total} traduzidos e já podem ser "
+                "salvos; o restante fica pendente."
+            )
+
+        elif failures:
+
+            self.logger.warning(
+                f"Tradução concluída em {int(total_elapsed)}s com "
+                f"{failures} falha(s) persistente(s) de {total}. Essas "
+                "linhas continuam como pendentes."
+            )
+
+        else:
+
+            self.logger.info(
+                f"Tradução concluída em {int(total_elapsed)}s, todas as "
+                "linhas com sucesso."
+            )
+
+        return results, interrupted
+
+    def list_dialogues(self, status: str = None):
+
+        def _list():
+
+            project = self._require_current_project()
+
+            return self.project_manager.load_dialogues(
+                project["id"],
+                status=status
+            )
+
+        return self._wrap(_list)
+
+    def dialogue_counts(self):
+
+        def _counts():
+
+            project = self._require_current_project()
+
+            return self.project_manager.count_dialogues_by_status(
+                project["id"]
+            )
+
+        return self._wrap(_counts)
+
+    def update_dialogue(self, dialogue_id: int, translated: str):
+
+        return self._wrap(
+            self.project_manager.update_dialogue_translation,
+            int(dialogue_id),
+            translated,
+            "reviewed"
+        )
+
+    def restore_dialogue(self, dialogue_id: int):
+
+        return self._wrap(
+            self.project_manager.restore_dialogue,
+            int(dialogue_id)
+        )
+
+    def delete_dialogue_translation(self, dialogue_id: int):
+
+        return self._wrap(
+            self.project_manager.delete_dialogue,
+            int(dialogue_id)
+        )
+
+    def generate_package(self):
+
+        def _generate():
+
+            project = self._require_current_project()
+
+            dialogues = self.project_manager.load_dialogues(project["id"])
+
+            translated = [d for d in dialogues if d["translated"]]
+
+            if not translated:
+                raise RuntimeError(
+                    "Nenhum dialogo traduzido para gerar o pacote."
+                )
+
+            temp_folder = self.project_manager.get_temp_folder(
+                project["name"], cache_folder=self._translation_cache_folder()
+            )
+
+            exports_folder = self.project_manager.get_exports_folder(
+                project["name"]
+            )
+
+            target = project.get(
+                "language_translation", "pt_BR"
+            ).split("_")[0]
+
+            self.compiler.compile(
+                translated,
+                str(exports_folder),
+                source_base=str(temp_folder),
+                language_code=target
+            )
+
+            return {"exports_folder": str(exports_folder)}
+
+        return self._wrap(_generate)
+
+    def apply_translation(self, create_backup: bool = True):
+
+        def _apply():
+
+            project = self._require_current_project()
+
+            from pathlib import Path
+
+            exports_folder = self.project_manager.get_exports_folder(
+                project["name"]
+            )
+
+            if not any(exports_folder.rglob("*")):
+                raise RuntimeError(
+                    "Nenhum pacote gerado ainda. Gere o pacote primeiro."
+                )
+
+            game_folder = Path(project["game_path"]) / "game"
+
+            # Antes de copiar qualquer arquivo de tradução para dentro
+            # de game/, roda todos os plugins "analyzer" instalados
+            # (ex: FixTranslateVN) para detectar e corrigir conflitos
+            # já existentes na pasta (base_name duplicado, .rpyc
+            # órfão, encoding inconsistente, etc). Isso evita que uma
+            # sujeira pré-existente vire um crash tipo "X.rpy and
+            # X_ren.py conflict" na hora de abrir o jogo.
+            self._run_analyzer_plugins(game_folder, stage="pré-instalação")
+
+            self.patcher.apply_patch(
+                str(exports_folder),
+                str(game_folder),
+                create_backup=bool(create_backup)
+            )
+
+            # Roda de novo depois de copiar os arquivos: pega qualquer
+            # conflito que a própria cópia da tradução tenha introduzido
+            # (ex: um arquivo de tradução com o mesmo base_name de um
+            # script nativo do jogo).
+            self._run_analyzer_plugins(game_folder, stage="pós-instalação")
+
+            return {"applied": True}
+
+        return self._wrap(_apply)
+
+    def _run_analyzer_plugins(self, game_folder, stage: str, dry_run: bool = False):
+        """Roda todos os plugins ativados do tipo 'analyzer' (ex:
+        FixTranslateVN) contra a pasta game/ do jogo-alvo.
+
+        Com dry_run=False (padrão, usado antes/depois de aplicar uma
+        tradução), aplica correções automáticas de forma segura --
+        tudo que é movido vai para _quarantine/, nada é apagado de
+        verdade, e dá pra desfazer. Com dry_run=True (usado na criação
+        do projeto), só relata os problemas sem tocar em nada.
+
+        É uma camada de proteção best-effort: se não houver nenhum
+        plugin analyzer instalado/ativado, ou se um plugin falhar, o
+        fluxo principal do Translate VN NUNCA é bloqueado por causa
+        disso -- só registramos no log.
+        """
+        try:
+            analyzers = self.plugin_manager.get_plugins_by_type("analyzer")
+        except Exception as exc:
+            self.logger.warning(
+                f"Não foi possível consultar plugins analyzer ({stage}): {exc}"
+            )
+            return
+
+        if not analyzers:
+            return
+
+        for plugin in analyzers:
+            plugin_name = plugin.get_metadata().name
+
+            try:
+                result = plugin.analyze({
+                    "game_path": str(game_folder),
+                    "dry_run": dry_run,
+                })
+            except Exception as exc:
+                self.logger.error(
+                    f"Plugin '{plugin_name}' falhou durante diagnóstico "
+                    f"({stage}): {exc}"
+                )
+                continue
+
+            if not result.get("success"):
+                self.logger.warning(
+                    f"Plugin '{plugin_name}' reportou erro ({stage}): "
+                    f"{result.get('error')}"
+                )
+                continue
+
+            found = result.get("issues_found", 0)
+            applied = result.get("issues_applied", 0)
+
+            if not found:
+                continue
+
+            if dry_run:
+                self.logger.warning(
+                    f"[{plugin_name}] {found} problema(s) encontrado(s) "
+                    f"em game/ ({stage}). Nada foi alterado ainda -- "
+                    f"serão corrigidos automaticamente quando a tradução "
+                    f"for aplicada. Log: {result.get('log_path')}"
+                )
+                continue
+
+            if applied:
+                self.logger.info(
+                    f"[{plugin_name}] {applied}/{found} problema(s) "
+                    f"corrigido(s) automaticamente em game/ ({stage}). "
+                    f"Log: {result.get('log_path')}"
+                )
+
+            manual = found - applied
+            if manual:
+                self.logger.warning(
+                    f"[{plugin_name}] {manual} problema(s) em game/ "
+                    f"precisam de revisão manual ({stage}). "
+                    f"Log: {result.get('log_path')}"
+                )
+
+    def remove_translation(self):
+
+        def _remove():
+
+            project = self._require_current_project()
+
+            from pathlib import Path
+
+            game_folder = Path(project["game_path"]) / "game"
+
+            if not self.patcher.is_patched(str(game_folder)):
+                raise RuntimeError(
+                    "Este jogo nao possui traducao aplicada."
+                )
+
+            removed = self.patcher.remove_patch(str(game_folder))
+
+            # Depois de remover a tradução, roda os analyzers de novo:
+            # a remoção pode deixar .rpyc órfão (sem o .rpy que o
+            # gerou) para trás.
+            self._run_analyzer_plugins(game_folder, stage="pós-remoção")
+
+            return {"removed": removed}
+
+        return self._wrap(_remove)
+
+    # ===================================================
+    # Idiomas
+    # ===================================================
+
+    def list_languages(self):
+
+        return self._wrap(self.project_manager.list_languages)
+
+    def get_default_language(self):
+
+        return self._wrap(self.project_manager.get_default_language)
+
+    def add_language(self, code: str, name: str):
+
+        return self._wrap(self.project_manager.add_language, code, name)
+
+    def edit_language(self, language_id: int, code: str, name: str):
+
+        return self._wrap(
+            self.project_manager.edit_language,
+            int(language_id),
+            code,
+            name
+        )
+
+    def remove_language(self, language_id: int):
+
+        return self._wrap(
+            self.project_manager.remove_language,
+            int(language_id)
+        )
+
+    def set_default_language(self, code: str):
+
+        return self._wrap(self.project_manager.set_default_language, code)
+
+    def update_project_language(self, code: str):
+
+        """Permite ao usuário sobrescrever o idioma de ORIGEM detectado
+
+        do projeto (ex: forçar "en" quando o detector não achou, ou
+
+        corrigir um código errado lido do options.rpy)."""
+
+        def _update():
+
+            project = self._require_current_project()
+
+            self.project_manager.update_project(
+
+                project["name"],
+
+                language_original=code
+
+            )
+
+            return {"language_original": code}
+
+        return self._wrap(_update)
+
+    # ===================================================
+    # Memória de tradução
+    # ===================================================
+
+    def get_translation_memory(self):
+        """Lista a memória de tradução do projeto (filtrada pelos idiomas do projeto)."""
+
+        def _get():
+            project = self._require_current_project()
+            source = project.get("language_original") or None
+            target = project.get("language_translation", "pt_BR").split("_")[0]
+            rows = self.project_manager.get_all_translation_memory(source, target)
+            return [
+                {
+                    "original": r["original"],
+                    "translated": r["translated"],
+                    "source_lang": r["source_lang"],
+                    "target_lang": r["target_lang"],
+                    "usage_count": r["usage_count"],
+                }
+                for r in rows
+            ]
+
+        return self._wrap(_get)
+
+    def search_translation_memory(self, query_text: str):
+        """Busca na memória de tradução do projeto."""
+
+        def _search():
+            project = self._require_current_project()
+            source = project.get("language_original") or None
+            target = project.get("language_translation", "pt_BR").split("_")[0]
+            rows = self.project_manager.search_translation_memory(
+                query_text, source, target
+            )
+            return [
+                {
+                    "original": r["original"],
+                    "translated": r["translated"],
+                    "source_lang": r["source_lang"],
+                    "target_lang": r["target_lang"],
+                    "usage_count": r["usage_count"],
+                }
+                for r in rows
+            ]
+
+        return self._wrap(_search)
+
+    # ===================================================
+    # Configuracoes
+    # ===================================================
+
+    def _translation_cache_folder(self) -> str | None:
+        """Retorna a pasta de cache de tradução definida pelo usuário (ou None)."""
+        return (
+            self.project_manager.config.get("translation_cache_folder", "") or None
+        )
+
+    def get_settings(self):
+
+        return self._wrap(lambda: self.project_manager.config.all())
+
+    def save_settings(self, data: dict):
+
+        return self._wrap(self.project_manager.config.update, data)
+
+    # ===================================================
+    # Groq API - configuração e gerenciamento
+    # ===================================================
+
+    def get_groq_models(self):
+        """Consulta a API Groq para obter lista de modelos disponíveis."""
+        def _get():
+            ok, models, error = self.groq_api.fetch_available_models()
+            return {
+                "ok": ok,
+                "models": models,
+                "error": error,
+            }
+
+        return self._wrap(_get)
+
+    def save_groq_api_key(self, api_key: str):
+        """Grava a API Key da Groq no cofre seguro e persiste o marcador."""
+        def _save():
+            ok = self.groq_api.save_api_key(api_key)
+            if not ok:
+                raise RuntimeError("Falha ao gravar a chave da Groq no cofre seguro.")
+
+            # Persistir o marcador de chave armazenada no config.json
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            groq_cfg["api_key_stored"] = True
+            config.update({"groq_api": groq_cfg})
+
+            return {"saved": True, "backend": credential_manager.storage_backend()}
+
+        return self._wrap(_save, lock=False)
+
+    def clear_groq_api_key(self):
+        """Remove a API Key da Groq do cofre seguro."""
+        def _clear():
+            ok = self.groq_api.clear_api_key()
+            if not ok:
+                raise RuntimeError("Falha ao remover a chave da Groq do cofre seguro.")
+
+            # Persistir o marcador de chave removida no config.json
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            groq_cfg["api_key_stored"] = False
+            config.update({"groq_api": groq_cfg})
+
+            return {"cleared": True}
+
+        return self._wrap(_clear, lock=False)
+
+    def get_groq_credential_status(self):
+        """
+        Retorna o estado da credencial da Groq no cofre seguro.
+
+        Retorna dict com:
+          - stored: bool, se a chave está no cofre
+          - backend: str, nome do backend de armazenamento
+          - can_read: bool, se a chave pode ser lida do cofre
+        """
+        def _get():
+            # Verificar se há marcador no config
+            config = self.project_manager.config
+            groq_cfg = config.get("groq_api", {}) or {}
+            stored_in_config = bool(groq_cfg.get("api_key_stored", False))
+
+            # Tentar ler a chave real do cofre
+            api_key = self.groq_api._get_api_key()
+            can_read = api_key is not None and len(api_key) > 0
+
+            # O estado real é: chave está no cofre E pode ser lida
+            stored = can_read
+
+            return {
+                "stored": stored,
+                "backend": credential_manager.storage_backend(),
+                "can_read": can_read,
+                "stored_in_config": stored_in_config,
+            }
+
+        return self._wrap(_get)
+
+    def open_groq_console(self):
+        """Abre o console da Groq no navegador padrão para criar uma API Key."""
+        def _open():
+            import webbrowser
+            webbrowser.open("https://console.groq.com/keys")
+            return {"opened": True, "url": "https://console.groq.com/keys"}
+
+        return self._wrap(_open, lock=False)
+
+    def test_groq_connection(self):
+        """Testa a conexão com a API Groq."""
+        def _test():
+            # Verificar se há chave no cofre antes de tentar
+            api_key = self.groq_api._get_api_key()
+            if not api_key:
+                return {"ok": False, "error": "Nenhuma API Key da Groq configurada no cofre seguro."}
+
+            ok, error = self.groq_api.test_connection()
+            return {"ok": ok, "error": error}
+
+        return self._wrap(_test, lock=False)
+
+    # ===================================================
+    # Validação de chave digitada e busca de modelos
+    # ===================================================
+    def validate_and_fetch_groq_models(self, api_key: str):
+        """
+        Valida uma API Key digitada (não salva) e consulta a lista
+        de modelos disponíveis na Groq.
+
+        Usado pela consulta automática ao colar a chave na interface.
+
+        Retorna dict com:
+          - ok: bool
+          - models: lista de modelos com metadados (inclui free_tier)
+          - error: mensagem de erro, se houver
+          - authenticated: bool, se a chave autenticou com sucesso
+        """
+        def _validate_and_fetch():
+            # Primeiro, testa se a chave é válida fazendo uma requisição
+            # simples de listagem de modelos (que requer autenticação)
+            ok, models, error = self.groq_api.fetch_available_models(
+                api_key=api_key
+            )
+            if not ok:
+                return {
+                    "ok": False,
+                    "models": [],
+                    "error": error,
+                    "authenticated": False,
+                }
+
+            return {
+                "ok": True,
+                "models": models,
+                "error": None,
+                "authenticated": True,
+            }
+
+        return self._wrap(_validate_and_fetch, lock=False)
+
+    # ===================================================
+    # Provedores de tradução (compatibilidade com UI antiga)
+    # ===================================================
+    def get_translation_providers(self):
+        """
+        Retorna dados de provedores para a tela de Provedores de Tradução.
+
+        Como a nova arquitetura oferece apenas IA Local e Groq API,
+        a lista de provedores tradicionais está vazia. A UI pode
+        usar get_translation_engines() para obter os motores disponíveis.
+        """
+        def _get():
+            config = self.project_manager.config
+            return {
+                "providers": [],
+                "active_provider": None,
+                "provider_settings": {},
+                "fallback_enabled": False,
+                "fallback_order": [],
+            }
+
+        return self._wrap(_get)
+
+    def save_translation_providers(
+        self,
+        active_provider: str,
+        provider_settings: dict,
+        fallback_enabled: bool,
+        fallback_order: list,
+    ):
+        """
+        Salva preferências de provedores de tradução.
+        Mantido para compatibilidade com a UI antiga; não altera
+        o comportamento dos motores IA Local e Groq API.
+        """
+        def _save():
+            config = self.project_manager.config
+            config.update({
+                "translation_provider": active_provider,
+                "translation_provider_settings": provider_settings,
+                "translation_fallback_enabled": bool(fallback_enabled),
+                "translation_fallback_order": fallback_order,
+            })
+            return {"applied": True}
+
+        return self._wrap(_save, lock=False)
+
+    # ===================================================
+    # Engine de tradução ativo (Local / Groq)
+    # ===================================================
+    def _apply_saved_translation_engine(self):
+        """
+        Aplica no engine ativo as preferências salvas no config.json
+        (chamado ao iniciar a Api e toda vez que o usuário salva
+        a tela de Engines de Tradução).
+        """
+        config = self.project_manager.config
+
+        engine_id = config.get("translation_engine", None)
+        if engine_id is not None and engine_id not in self._engines:
+            engine_id = None
+        self._active_engine_id = engine_id
+
+        # Se não há engine ativo, não aplica configurações
+        if engine_id is None:
+            return
+
+        engine = self._engines[engine_id]
+
+        # Configurações específicas do engine
+        engine_config = config.get("translation_engine_settings", {}) or {}
+
+        if engine_id == "local":
+            local_cfg = config.get("local_ai", {}) or {}
+            engine_config.update(local_cfg)
+
+        if engine_id == "groq":
+            groq_cfg = config.get("groq_api", {}) or {}
+            engine_config.update(groq_cfg)
+            # Se há marcador de chave armazenada, a key está no cofre
+            if groq_cfg.get("api_key_stored"):
+                engine.api_key_stored = True
+            # Restaura instruções de contexto narrativo
+            if groq_cfg.get("instructions"):
+                engine._instructions = groq_cfg["instructions"]
+
+        engine.set_config(engine_config)
+
+        # Define idiomas do projeto atual, se houver
+        project = self._current_project
+        if project:
+            source = project.get("language_original") or "auto"
+            target = project.get("language_translation", "pt_BR").split("_")[0]
+            engine.set_source_language(source)
+            engine.set_target_language(target)
+
+    def get_active_engine(self) -> TranslationEngine:
+        """Retorna a instância do engine de tradução atualmente ativo."""
+        return self._engines.get(self._active_engine_id)
+
+    def get_translation_engines(self):
+        """
+        Devolve tudo que a tela de Engines de Tradução precisa:
+        lista de engines, qual está ativo, configurações de cada um
+        e status de instalação de modelos locais.
+        """
+        def _get():
+            config = self.project_manager.config
+            engines_info = []
+            for eid, engine in self._engines.items():
+                engines_info.append({
+                    "id": eid,
+                    "label": engine.engine_label,
+                    "needs_config": engine.needs_config,
+                    "config_fields": engine.config_fields,
+                    "is_active": eid == self._active_engine_id,
+                    "is_ready": engine.is_ready(),
+                    "config": engine.get_config(),
+                })
+
+            # Status dos modelos locais
+            local_models = []
+            for m in self.model_manager.list_available():
+                local_models.append({
+                    "model_id": m.model_id,
+                    "name": m.name,
+                    "languages": m.languages,
+                    "size_mb": m.size_mb,
+                    "ram_mb_estimate": m.ram_mb_estimate,
+                    "license": m.license,
+                    "installed": self.model_manager.is_installed(m.model_id),
+                })
+
+            return {
+                "engines": engines_info,
+                "active_engine": self._active_engine_id,
+                "local_models": local_models,
+                "credential_backend": credential_manager.storage_backend(),
+                "is_windows": credential_manager.is_windows(),
+            }
+
+        return self._wrap(_get)
+
+    def save_translation_engine(
+        self,
+        engine_id: str,
+        engine_settings: dict,
+    ):
+        """
+        Salva a escolha de engine de tradução e suas configurações,
+        aplicando imediatamente.
+        """
+        def _save():
+            if engine_id is not None and engine_id not in self._engines:
+                raise ValueError(f"Engine de tradução desconhecido: {engine_id}")
+
+            # Se for engine local, exige que haja um modelo instalado —
+            # seja no caminho padrão do catálogo, seja em um caminho
+            # customizado válido previamente escolhido pelo usuário.
+            if engine_id == "local":
+                model_id = engine_settings.get("model_id", "m2m100_418m_int8")
+                model_installed_default = self.model_manager.is_installed(model_id)
+
+                # Caminho customizado já pode estar salvo no config
+                # (via set_local_model_path ou install_local_model_to_path).
+                config = self.project_manager.config
+                custom_path = (
+                    config.get("local_model_path", "")
+                    or engine_settings.get("custom_model_path", "")
+                    or (config.get("local_ai", {}) or {}).get("custom_model_path", "")
+                )
+                custom_path_valid = bool(custom_path) and self.model_manager.validate_model(custom_path)["ok"]
+
+                if not model_installed_default and not custom_path_valid:
+                    raise ValueError(
+                        f"Modelo local '{model_id}' não instalado. "
+                        "Use o gerenciador de modelos para instalá-lo primeiro."
+                    )
+
+            self.project_manager.config.update({
+                "translation_engine": engine_id,
+                "translation_engine_settings": engine_settings,
+            })
+
+            # Salva config específica por engine
+            if engine_id == "local":
+                self.project_manager.config.update({
+                    "local_ai": engine_settings,
+                })
+            elif engine_id == "groq":
+                self.project_manager.config.update({
+                    "groq_api": engine_settings,
+                })
+
+            self._apply_saved_translation_engine()
+            return {"applied": True, "active_engine": engine_id}
+
+        return self._wrap(_save)
+
+    def engine_status(self, engine_id: str):
+        """Retorna o status detalhado de um engine (pronto / carregando / erro)."""
+        def _get():
+            engine = self._engines.get(engine_id)
+            if not engine:
+                raise ValueError(f"Engine desconhecido: {engine_id}")
+            return {
+                "id": engine_id,
+                "label": engine.engine_label,
+                "is_ready": engine.is_ready(),
+                "needs_config": engine.needs_config,
+                "stats": engine.get_stats() if hasattr(engine, "get_stats") else {},
+            }
+        return self._wrap(_get)
+
+    # ===================================================
+    # Gerenciamento de modelos locais (IA Local)
+    # ===================================================
+    def get_local_models(self):
+        """Lista modelos locais disponíveis e instalados."""
+        def _get():
+            available = []
+            for m in self.model_manager.list_available():
+                available.append({
+                    "model_id": m.model_id,
+                    "name": m.name,
+                    "languages": m.languages,
+                    "size_mb": m.size_mb,
+                    "ram_mb_estimate": m.ram_mb_estimate,
+                    "license": m.license,
+                    "installed": self.model_manager.is_installed(m.model_id),
+                })
+            return {"models": available}
+
+        return self._wrap(_get)
+
+    def install_local_model(self, model_id: str):
+        """
+        Instala (baixa) um modelo local sob demanda do usuário.
+        Não faz download automático.
+        """
+        def _install():
+            if not self.model_manager.is_installed(model_id):
+                result = self.model_manager.download_model(model_id)
+                if not result["ok"]:
+                    raise RuntimeError(result["error"])
+            return {"installed": True, "model_id": model_id}
+
+        return self._wrap(_install, lock=False)
+
+    def remove_local_model(self, model_id: str):
+        """Remove um modelo instalado do disco."""
+        def _remove():
+            result = self.model_manager.remove_model(model_id)
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            return {"removed": True, "model_id": model_id}
+
+        return self._wrap(_remove, lock=False)
+
+    def search_hf_models(
+        self,
+        search: Optional[str] = None,
+        author: Optional[str] = None,
+        task: Optional[str] = None,
+        limit: int = 50,
+    ):
+        """
+        Busca modelos no Hugging Face Hub para o browser de modelos.
+        Retorna dict com ok, data (lista de modelos), error.
+        """
+        def _search():
+            try:
+                results = self.model_manager.search_hf_models(
+                    search=search,
+                    author=author,
+                    task=task,
+                    limit=limit,
+                )
+                return {"ok": True, "data": results, "error": None}
+            except Exception as exc:
+                return {"ok": False, "data": [], "error": str(exc)}
+
+        return self._wrap(_search)
+
+    # ===================================================
+    # IA Local - configuração persistente (habilitado, caminho)
+    # ===================================================
+    def get_local_ai_config(self):
+        """Retorna configuracao completa da IA Local (habilitado, caminho, modelo instalado)."""
+        def _get():
+            config = self.project_manager.config
+            local_ai = config.get("local_ai", {}) or {}
+            enabled = bool(config.get("local_ai_enabled", False))
+            model_path = config.get("local_model_path", "") or ""
+
+            effective_path = None
+            installed = False
+            validation = None
+
+            if model_path:
+                validation = self.model_manager.validate_model(model_path)
+                installed = validation["ok"]
+                effective_path = model_path
+            else:
+                model_id = local_ai.get("model_id", "m2m100_418m_int8")
+                installed = self.model_manager.is_installed(model_id)
+                effective_path = str(self.model_manager.model_path(model_id)) if installed else None
+
+            self.ai_local.set_enabled(enabled)
+            if model_path:
+                self.ai_local.set_custom_model_path(model_path)
+            else:
+                self.ai_local.set_custom_model_path(None)
+
+            return {
+                "enabled": enabled,
+                "model_path": model_path,
+                "effective_path": effective_path,
+                "installed": installed,
+                "validation": validation,
+                "model_config": local_ai,
+                "drives": self.model_manager.get_available_drives(),
+            }
+
+        return self._wrap(_get)
+
+    def set_local_ai_enabled(self, enabled: bool):
+        """Habilita ou desabilita a IA Local (persistente)."""
+        def _set():
+            config = self.project_manager.config
+            config.update({
+                "local_ai_enabled": bool(enabled),
+            })
+            self.ai_local.set_enabled(bool(enabled))
+            return {"enabled": bool(enabled)}
+
+        return self._wrap(_set)
+
+    def set_local_model_path(self, path: str):
+        """Define o caminho da pasta do modelo (qualquer disco)."""
+        def _set():
+            config = self.project_manager.config
+            config.update({
+                "local_model_path": path,
+            })
+            self.ai_local.set_custom_model_path(path if path else None)
+
+            if path:
+                validation = self.model_manager.validate_model(path)
+                return {
+                    "path": path,
+                    "valid": validation["ok"],
+                    "error": validation.get("error"),
+                }
+            return {"path": "", "valid": False, "error": "Caminho vazio."}
+
+        return self._wrap(_set)
+
+    def get_translation_cache_folder(self) -> str:
+        """Retorna a pasta de cache de tradução salva (pode estar vazia)."""
+        def _get():
+            config = self.project_manager.config
+            return {"path": config.get("translation_cache_folder", "") or ""}
+
+        return self._wrap(_get, lock=False)
+
+    def set_translation_cache_folder(self, path: str):
+        """Define a pasta de cache de tradução (qualquer disco). Cria a pasta se necessário."""
+        def _set():
+            config = self.project_manager.config
+            path = (path or "").strip()
+            config.update({
+                "translation_cache_folder": path,
+            })
+            if path:
+                try:
+                    Path(path).mkdir(parents=True, exist_ok=True)
+                except Exception as exc:
+                    return {"path": path, "ok": False, "error": str(exc)}
+            return {"path": path, "ok": True}
+
+        return self._wrap(_set)
+
+    def pick_folder_for_model(self):
+        """Abre seletor nativo de pasta do Windows para escolha do modelo."""
+        def _pick():
+            import webview
+            result = webview.windows[0].create_file_dialog(
+                webview.FOLDER_DIALOG
+            )
+            if not result:
+                return {"ok": True, "data": None}
+            return {"ok": True, "data": result[0]}
+
+        return self._wrap(_pick, lock=False)
+
+    def validate_model_path(self, path: str):
+        """Valida se um caminho contem um modelo CTranslate2 valido."""
+        def _validate():
+            validation = self.model_manager.validate_model(path)
+            return validation
+
+        return self._wrap(_validate)
+
+    def get_available_drives(self):
+        """Lista unidades de disco disponiveis."""
+        def _get():
+            drives = self.model_manager.get_available_drives()
+            return {"drives": drives}
+
+        return self._wrap(_get)
+
+    def install_local_model_to_path(self, model_id: str, target_path: str):
+        """
+        Instala (baixa e converte) um modelo em caminho específico
+        escolhido pelo usuário. Não faz download automático.
+        A instalação é independente da habilitação da IA Local:
+        instalação, habilitação e carregamento são operações separadas.
+        """
+        def _install():
+            result = self.model_manager.install_model_complete(
+                model_id,
+                target_dir_override=target_path,
+            )
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+
+            self.project_manager.config.update({
+                "local_model_path": target_path,
+            })
+            self.ai_local.set_custom_model_path(target_path)
+
+            return {
+                "installed": True,
+                "model_id": model_id,
+                "path": target_path,
+                "commit_hash": result.get("commit_hash"),
+            }
+
+        return self._wrap(_install, lock=False)
+
+    def cancel_model_installation(self, model_id: str):
+        """Cancela download e/ou conversão de um modelo em andamento."""
+        def _cancel():
+            self.model_manager.cancel_download(model_id)
+            self.model_manager.cancel_conversion(model_id)
+            return {"cancelled": True, "model_id": model_id}
+
+        return self._wrap(_cancel, lock=False)
+
+    # ===================================================
+    # Navegação: incorporar site oficial do Hugging Face
+    # ===================================================
+    def set_huggingface_html(self, html_content: str):
+        """Armazena o conteúdo HTML local do TranslateVN para recarga posterior."""
+        self._hf_return_html = html_content
+        return {"ok": True}
+
+    def load_huggingface_models(self, url: Optional[str] = None):
+        """Carrega o site oficial do Hugging Face na janela principal do TranslateVN.
+
+        Usa load_url() para navegar para https://huggingface.co/models dentro
+        da mesma janela pywebview. Se `url` for informado, navega para essa
+        URL (preserva pagina e filtros do Hugging Face). Como o WebView2 ocupa
+        toda a area cliente da janela, uma barra de navegacao propria do
+        TranslateVN e injetada via evaluate_js no documento carregado, ficando
+        visivel acima do conteudo do Hugging Face (sem janela secundaria, sem
+        iframe e sem recriar a janela). O site oficial e carregado inalterado;
+        apenas adicionamos um overlay proprio da TranslateVN.
+        """
+        def _load():
+            window = self._window_getter() if self._window_getter else None
+            if window is None:
+                return {"ok": False, "error": "Janela pywebview nao disponivel."}
+            target_url = url or "https://huggingface.co/models"
+            try:
+                window.load_url(target_url)
+                self._hf_browser_active = True
+                # Barra de navegacao propria do TranslateVN, sobreposta ao
+                # conteudo do Hugging Face. O WebView2 da pywebview ocupa
+                # toda a area cliente da janela, entao a unica forma de
+                # manter um controle do app visivel acima do site oficial
+                # (sem janela secundaria, sem iframe e sem recriar a janela)
+                # e injetar essa barra no documento carregado, via evaluate_js.
+                # O site oficial e carregado inalterado; apenas adicionamos
+                # um overlay proprio da TranslateVN.
+                try:
+                    self._inject_hf_toolbar(window)
+                except Exception as inject_exc:
+                    self.logger.warning(
+                        "Falha ao injetar barra do TranslateVN no Hugging Face: %s",
+                        inject_exc,
+                    )
+                return {"ok": True, "url": target_url}
+            except Exception as exc:
+                self.logger.error(f"Falha ao carregar Hugging Face: {exc}")
+                self._hf_browser_active = False
+                return {"ok": False, "error": str(exc)}
+
+        return self._wrap(_load, lock=False)
+
+    def _inject_hf_toolbar(self, window):
+        """Injeta uma barra de navegação própria do TranslateVN no topo do
+        documento do Hugging Face (carregado via load_url).
+
+        O WebView2 da pywebview ocupa toda a área cliente da janela nativa,
+        então não há como reservar uma faixa superior com HTML/CSS local:
+        o documento do Hugging Face é o que preenche a janela. Por isso a
+        barra é injetada via evaluate_js no próprio documento carregado,
+        ficando visível acima do conteúdo do Hugging Face. O site oficial
+        é carregado diretamente e sem alterações; só adicionamos um overlay
+        próprio da TranslateVN."""
+        js = r"""
+(function tvnHFToolbar(){
+  var id = 'tvn-hf-toolbar';
+  var statusId = 'tvn-hf-status';
+  var pageId = 'tvn-hf-page';
+  function $ (sel){ return document.querySelector(sel); }
+
+  function create(){
+    if (document.getElementById(id)) { return; }
+    if (!document.body || !document.documentElement) { setTimeout(create, 50); return; }
+
+    // Remove status orfao de recriacoes anteriores (se houver).
+    var oldStatus = document.getElementById(statusId);
+    if (oldStatus && oldStatus.parentNode) { oldStatus.parentNode.removeChild(oldStatus); }
+
+    // Barra fixa no topo, acima do conteudo do Hugging Face.
+    var bar = document.createElement('div');
+    bar.id = id;
+    bar.setAttribute('aria-label', 'Navegacao TranslateVN');
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:9px 12px;background:#1B1730;border:1px solid #332C55;border-bottom:none;border-radius:0 0 10px 10px;box-shadow:0 4px 16px rgba(0,0,0,0.45);font-family:Manrope,sans-serif;font-size:12.5px;color:#F1EEFB;';
+
+    // Indicador da pagina atual do Hugging Face (somente informativo).
+    var pageLabel = document.createElement('span');
+    pageLabel.id = pageId;
+    pageLabel.style.cssText = 'font-size:11px;color:#948FB8;font-family:Manrope,sans-serif;min-width:70px;text-align:right;';
+    bar.appendChild(pageLabel);
+
+    // Separador visual.
+    var sep = document.createElement('span');
+    sep.textContent = '|';
+    sep.style.cssText = 'color:#332C55;margin:0 8px;font-size:12px;';
+    bar.appendChild(sep);
+
+    // Pequeno feedback de status abaixo da barra.
+    var status = document.createElement('div');
+    status.id = statusId;
+    status.style.cssText = 'position:fixed;top:36px;left:0;right:0;z-index:2147483646;padding:6px 12px;font-family:Manrope,sans-serif;font-size:11px;color:#948FB8;display:none;pointer-events:none;';
+    document.body.insertBefore(status, document.body.firstChild);
+
+    function showStatus(msg, ms){
+      status.textContent = msg;
+      status.style.display = 'block';
+      if(ms){ setTimeout(function(){ status.style.display = 'none'; }, ms); }
+    }
+
+    function setEnabled(btn, enabled){
+      btn.disabled = !enabled;
+      btn.style.opacity = enabled ? '1' : '0.45';
+      btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
+    }
+
+    function updatePageLabel(){
+      try{
+        var page = getPage();
+        if(pageLabel) pageLabel.textContent = 'Pagina ' + page;
+      }catch(e){}
+    }
+
+    // ---------- Navegacao dentro do Hugging Face (somente HF, nao toca no TranslateVN) ----------
+    function getPage(){
+      try{
+        // Fonte da verdade: o parametro ?p=N na URL atual do Hugging Face.
+        // O Hugging Face usa p 0-based (p=0 => pagina 1, p=1 => pagina 2, ...).
+        // Exibimos/contamos em 1-based para o usuario.
+        var p = new URLSearchParams(window.location.search).get('p');
+        if (p === null || p === '') return 1;
+        var n = parseInt(p, 10);
+        if (isNaN(n) || n < 0) return 1;
+        return n + 1;
+      }catch(e){ return 1; }
+    }
+
+    function navigateToPageViaPython(displayPage){
+      if(displayPage < 1) displayPage = 1;
+      try{
+        showStatus('Pagina ' + displayPage + ' do Hugging Face', 1000);
+        // Navega via Python para que o WebView2 recarregue a pagina e o
+        // Python re-injeite a barra do TranslateVN apos o carregamento,
+        // evitando que a barra suma ao mudar de pagina.
+        var url = new URL(window.location.href);
+        var hfP = displayPage - 1; // HF usa p 0-based
+        if (hfP <= 0) {
+          url.searchParams.delete('p');
+        } else {
+          url.searchParams.set('p', String(hfP));
+        }
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
+          window.pywebview.api.load_huggingface_models(url.toString());
+        } else {
+          window.location.href = url.toString();
+        }
+      }catch(e){
+        showStatus('Nao foi possivel navegar para a pagina ' + displayPage, 2500);
+      }
+    }
+
+    function refreshPageState(){
+      try{
+        var backBtn = $('#btnHfBack');
+        var page = getPage();
+        if(backBtn) setEnabled(backBtn, page > 1);
+        updatePageLabel();
+      }catch(e){}
+    }
+
+    function btn(label, css, onclick, idName){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      if(idName) b.id = idName;
+      b.style.cssText = 'border:1px solid #332C55;background:#191531;color:#F1EEFB;padding:6px 10px;border-radius:8px;cursor:pointer;font-family:Manrope,sans-serif;font-size:12.5px;font-weight:600;' + (css ? ';' + css : '');
+      b.onclick = function(ev){
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        try{ onclick(); }catch(err){ showStatus('Erro: ' + (err && err.message ? err.message : String(err)), 2500); }
+      };
+      b.onmouseenter = function(){ this.style.borderColor = '#9C8FFF;'; };
+      b.onmouseleave = function(){ this.style.borderColor = '#332C55;'; };
+      bar.appendChild(b);
+      return b;
+    }
+
+    btn('\u2190 Voltar ao TranslateVN', 'background:#3A3568;color:#9C8FFF;border-color:#9C8FFF;', function(){
+      var attempt = function(){
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_translatevn_ui === 'function'){
+          window.pywebview.api.load_translatevn_ui();
+        } else {
+          setTimeout(attempt, 60);
+        }
+      };
+      attempt();
+    }, 'btnHfReturn');
+
+    var btnBack = btn('\u2190 P\u00e1gina anterior', '', function(){
+      // Navega so dentro do Hugging Face (pagina anterior). Nao afeta o TranslateVN.
+      navigateToPageViaPython(getPage() - 1);
+    }, 'btnHfBack');
+
+    var btnFwd = btn('Pr\u00f3xima p\u00e1gina \u2192', '', function(){
+      // Navega so dentro do Hugging Face (proxima pagina). Nao afeta o TranslateVN.
+      navigateToPageViaPython(getPage() + 1);
+    }, 'btnHfForward');
+
+    btn('\u21BB Atualizar', '', function(){
+      // Recarrega a pagina atual do Hugging Face via Python (preserva a pagina e filtros),
+      // e re-injeta a barra do TranslateVN apos o carregamento. Nao afeta o restante do app.
+      try{
+        showStatus('Atualizando Hugging Face...', 1000);
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.load_huggingface_models === 'function'){
+          window.pywebview.api.load_huggingface_models(window.location.href);
+        } else {
+          window.location.href = window.location.href;
+        }
+      }catch(e){ showStatus('Nao foi possivel atualizar.', 2500); }
+    }, 'btnHfRefresh');
+
+    document.body.insertBefore(bar, document.body.firstChild);
+
+    refreshPageState();
+
+    // Re-afericao periodica leve por seguranca (recria a barra se sumir apos navegacao no HF).
+    setInterval(function(){
+      if (!document.getElementById(id)) { create(); }
+      else { refreshPageState(); }
+    }, 500);
+  }
+
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', create);
+  } else {
+    create();
+  }
+})();
+"""
+        window.evaluate_js(js)
+
+    def load_translatevn_ui(self):
+        """Recarrega a interface local do TranslateVN na mesma janela.
+
+        Usa load_html() para restaurar o HTML local armazenado, saindo do
+        contexto do Hugging Face e reabilitando a ponte pywebview.api.
+        """
+        def _load():
+            self._hf_browser_active = False
+
+            window = self._window_getter() if self._window_getter else None
+            if window is None:
+                return {"ok": False, "error": "Janela pywebview não disponível."}
+            html = getattr(self, "_hf_return_html", None)
+            if not html:
+                return {"ok": False, "error": "HTML local não armazenado."}
+            try:
+                window.load_html(html)
+                # Restaura a navegação para a tela de provedores (de onde o
+                # usuário abriu "Explorar Modelos"). 'nav' só existe no HTML
+                # local, que está sendo (re)carregado, então o script polla
+                # até ela estar definida.
+                try:
+                    window.evaluate_js(
+                        "(function tryNav(){"
+                        "if(typeof nav==='function'){nav('providers');}"
+                        "else{setTimeout(tryNav,50);}"
+                        "})();"
+                    )
+                except Exception:
+                    pass
+                return {"ok": True}
+            except Exception as exc:
+                self.logger.error(f"Falha ao recarregar UI do TranslateVN: {exc}")
+                return {"ok": False, "error": str(exc)}
+
+        return self._wrap(_load, lock=False)
+
+    def validate_model_integrity(self, model_path: str, expected_hashes: Optional[dict] = None):
+        """Valida integridade de um modelo instalado, com SHA-256 opcional."""
+        def _validate():
+            result = self.model_manager.validate_model_with_sha256(
+                model_path,
+                expected_hashes=expected_hashes,
+            )
+            return result
+
+        return self._wrap(_validate)
+
+    def get_model_commit_hash(self, model_id: str):
+        """Retorna o commit hash armazenado para um modelo instalado."""
+        def _get():
+            entry = self.model_manager.CATALOG.get(model_id)
+            if not entry:
+                return {"ok": False, "error": "Modelo não encontrado no catálogo."}
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "commit_hash": entry.commit_hash,
+                "installed": entry.installed,
+                "local_path": str(entry.local_path) if entry.local_path else None,
+            }
+
+        return self._wrap(_get)
+
+    # ===================================================
+    # Hugging Face - compatibilidade e instalação
+    # ===================================================
+    def classify_hf_model_compatibility(self, model_id: str):
+        """
+        Classifica um modelo do Hugging Face quanto à compatibilidade
+        com o mecanismo local do TranslateVN (CTranslate2).
+
+        Retorna dict com:
+          - compatibility: "tested" | "untested" | "incompatible" | "no_adapter"
+          - compatibility_reason: explicação
+          - model_id: id do modelo
+        """
+        def _classify():
+            info = {
+                "model_id": model_id,
+                "tags": [],
+                "task": "",
+            }
+            result = self.model_manager.classify_compatibility(info)
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "compatibility": result.get("compatibility", "untested"),
+                "compatibility_reason": result.get("compatibility_reason", ""),
+            }
+
+        return self._wrap(_classify)
+
+    def install_hf_model(self, model_id: str, target_path: str):
+        """
+        Instala um modelo do Hugging Face com fluxo completo:
+        download → conversão → validação → registro.
+
+        Não faz download automático; só executa quando o usuário
+        solicita explicitamente.
+
+        Retorna dict com:
+          - ok: bool
+          - model_path: caminho do modelo instalado
+          - commit_hash: revisão imutável do repositório
+          - source_integrity_verified: bool
+          - converted_model_validated: bool
+          - already_installed: bool
+          - error: mensagem de erro, se houver
+        """
+        def _install():
+            # Busca hashes esperados da fonte confiável (se disponível)
+            expected_hashes = self.model_manager.fetch_expected_hashes(
+                model_id,
+                revision=None,
+            )
+
+            result = self.model_manager.install_model_complete(
+                model_id,
+                target_dir_override=target_path,
+                expected_hashes=expected_hashes,
+            )
+            if not result["ok"]:
+                return result
+
+            return {
+                "ok": True,
+                "model_path": result.get("model_path"),
+                "commit_hash": result.get("commit_hash"),
+                "source_integrity_verified": result.get(
+                    "source_integrity_verified", False
+                ),
+                "converted_model_validated": result.get(
+                    "converted_model_validated", False
+                ),
+                "already_installed": result.get("already_installed", False),
+                "validation": result.get("validation"),
+            }
+
+        return self._wrap(_install, lock=False)
+
+    # ===================================================
+    # Hugging Face - modelo custom (repo_id arbitrário, não no CATALOG)
+    # ===================================================
+    def list_custom_hf_models(self):
+        """Lista modelos custom do Hugging Face instalados via repo_id arbitrário."""
+        def _get():
+            models = self.model_manager.list_custom_models()
+            return {"ok": True, "models": models, "error": None}
+        return self._wrap(_get)
+
+    def get_custom_hf_model(self, repo_id: str):
+        """Retorna metadados de um modelo custom instalado pelo repo_id."""
+        def _get():
+            entry = self.model_manager.get_custom_model(repo_id)
+            if not entry:
+                return {"ok": False, "error": "Modelo custom não encontrado.", "model": None}
+            return {"ok": True, "error": None, "model": entry}
+        return self._wrap(_get)
+
+    def install_custom_hf_model(self, repo_id: str, target_path: str):
+        """
+        Instala um modelo de um repo_id arbitrário do Hugging Face (não precisa
+        estar no catálogo estático) com fluxo completo:
+        download → conversão → validação → registro.
+
+        Não faz download automático; só executa quando o usuário solicita.
+        """
+        def _install():
+            result = self.model_manager.install_custom_hf_model(
+                repo_id,
+                target_path,
+            )
+            if not result["ok"]:
+                return result
+            return result
+
+        return self._wrap(_install, lock=False)
+
+    def remove_custom_hf_model(self, repo_id: str):
+        """Remove um modelo custom instalado do disco."""
+        def _remove():
+            result = self.model_manager.remove_custom_model(repo_id)
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            return result
+        return self._wrap(_remove, lock=False)
+
+    # ===================================================
+    # API Key (cofre seguro - nunca em texto puro)
+    # ===================================================
+    def save_api_key(self, provider: str, api_key: str):
+        """Grava a API Key no cofre seguro (DPAPI/keyring)."""
+        def _save():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            # Define o provedor antes de gravar a chave
+            engine.set_config({"provider": provider})
+            ok = engine.save_api_key(api_key)
+            if not ok:
+                raise RuntimeError("Falha ao gravar a chave no cofre seguro.")
+            return {"saved": True, "provider": provider, "backend": credential_manager.storage_backend()}
+
+        return self._wrap(_save, lock=False)
+
+    def clear_api_key(self, provider: str):
+        """Remove a API Key do cofre seguro."""
+        def _clear():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            engine.set_config({"provider": provider})
+            ok = engine.clear_api_key()
+            if not ok:
+                raise RuntimeError("Falha ao remover a chave do cofre seguro.")
+            return {"cleared": True, "provider": provider}
+
+        return self._wrap(_clear, lock=False)
+
+    def test_api_connection(self, provider: str, model: str, base_url: str = ""):
+        """Testa a conexão com o provedor de API configurado."""
+        def _test():
+            engine = self._engines.get("api")
+            if not isinstance(engine, APIAIEngine):
+                raise RuntimeError("Engine de API não disponível.")
+            engine.set_config({
+                "provider": provider,
+                "model": model,
+                "base_url": base_url,
+            })
+            ok, error = engine.test_connection()
+            return {"ok": ok, "error": error}
+
+        return self._wrap(_test, lock=False)
+
+    # ===================================================
+    # Utilitario: escolher pasta via dialogo nativo do SO
+
+    # (evita usar <input type=file webkitdirectory>, que no
+    # pywebview nao devolve caminho absoluto real do sistema)
+    # ===================================================
+
+    def pick_folder(self):
+
+        import webview
+
+        result = webview.windows[0].create_file_dialog(
+            webview.FOLDER_DIALOG
+        )
+
+        if not result:
+            return {"ok": True, "data": None}
+
+        return {"ok": True, "data": result[0]}
+
+    def quit_app(self):
+        """Fecha a janela de verdade. window.close() do lado do
+        JavaScript nao funciona dentro do pywebview (restricao do
+        proprio motor de navegador embutido) -- por isso o botao
+        'Sair' precisa passar por aqui, do lado do Python."""
+
+        import webview
+
+        def _close_later():
+            webview.windows[0].destroy()
+
+        # Roda numa thread separada com um pequeno delay: se a gente
+        # chamar destroy() direto aqui, ainda dentro da propria
+        # chamada de API que o JS esta aguardando, a resposta nunca
+        # chega de volta pro JS (a janela some no meio do caminho).
+        threading.Timer(0.15, _close_later).start()
+
+        return {"ok": True, "data": None}
+
+    def open_url(self, url: str):
+        """Abre uma URL no navegador padrão do sistema operacional.
+        Usado pela tela Sobre para abrir links externos (GitHub, Issues)
+        sem depender do window.open() do pywebview, que não funciona
+        para URLs externas na maioria das configurações."""
+        import webbrowser
+        webbrowser.open(url)
+        return {"ok": True, "data": None}
+
+    # ===================================================
+    # Atualizacoes (via GitHub Releases -- core/updater.py)
+    # ===================================================
+
+    def get_app_version(self):
+        """Devolve a versao atual do app, pra tela Sobre."""
+
+        return self._wrap(lambda: APP_VERSION)
+
+    def check_for_updates(self):
+        """Checagem MANUAL (botao 'Verificar atualizacao'). Devolve
+        o resultado direto pro JS, sem depender de eventos."""
+
+        def _check():
+            info = self.updater.check_for_update()
+            self._update_info = info
+            return info
+
+        return self._wrap(_check, lock=False)
+
+    def start_background_update_check(self):
+        """Checagem AUTOMATICA, disparada uma vez pelo gui_main.py
+        pouco depois do app abrir. Roda numa thread separada pra
+        nao atrasar a primeira tela; se achar uma versao mais nova,
+        avisa a UI via evento (window.onUpdateAvailable) em vez de
+        devolver um valor de retorno normal."""
+
+        def _run():
+            info = self.updater.check_for_update()
+            self._update_info = info
+            if info.get("available"):
+                self._push("onUpdateAvailable", info)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+        return {"ok": True, "data": None}
+
+    def download_update(self):
+        """Baixa o instalador da ultima release em segundo plano,
+        empurrando progresso incremental pro JS via
+        onUpdateProgress ate terminar (onUpdateReady) ou falhar
+        (onUpdateError)."""
+
+        def _run():
+            try:
+                info = self._update_info or self.updater.check_for_update()
+                self.logger.info(f"Download info: available={info.get('available')}, url={info.get('download_url')}")
+
+                if not info.get("available") or not info.get("download_url"):
+                    self._push("onUpdateError", {
+                        "error": "Nenhuma atualizacao disponivel para baixar no momento."
+                    })
+                    return
+
+                def _progress(downloaded, total):
+                    self._push("onUpdateProgress", {
+                        "downloaded": downloaded,
+                        "total": total,
+                        "percent": (
+                            round(downloaded * 100 / total, 1) if total else None
+                        )
+                    })
+
+                self.logger.info(f"Iniciando download do instalador: {info['download_url']}")
+                installer_path = self.updater.download_installer(info["download_url"], _progress)
+                self.logger.info(f"Instalador baixado com sucesso em: {installer_path}")
+
+                self._push("onUpdateReady", {
+                    "version": info.get("latest_version")
+                })
+
+            except Exception as error:
+                self.logger.error(f"Erro ao baixar atualização: {str(error)}")
+                self._push("onUpdateError", {"error": str(error)})
+
+        threading.Thread(target=_run, daemon=True).start()
+
+        return {"ok": True, "data": None}
+
+    def install_update(self):
+        """Dispara o instalador interativo (com interface visual)
+        e fecha o app atual logo em seguida, pra liberar os arquivos
+        que o Inno Setup precisa sobrescrever. O usuario vera a tela
+        normal do instalador e podera clicar em 'Proximo', 'Instalar',
+        etc. O proprio instalador reabre o app sozinho ao terminar
+        (ver installer.iss)."""
+
+        # Guarda explícita: só prossegue se o download foi concluído
+        # com sucesso (updater._download_path preenchido por
+        # download_installer). Evita reiniciar o app sem ter um
+        # instalador válido em mãos.
+        if not self.updater._download_path:
+            msg = "O download ainda não foi concluído. Aguarde ou tente novamente."
+            self.logger.error(msg)
+            return {"ok": False, "error": msg}
+
+        try:
+            installer_path = self.updater._download_path
+            self.logger.info(f"Iniciando instalação do arquivo: {installer_path}")
+            self.updater.install_and_restart()
+            self.logger.info("Processo de instalação disparado com sucesso")
+        except Exception as error:
+            error_msg = str(error)
+            self.logger.error(f"Erro ao instalar: {error_msg}")
+            return {"ok": False, "error": error_msg}
+
+        import webview
+
+        def _close_later():
+            try:
+                self.logger.info("Fechando aplicação para liberar arquivos")
+                webview.windows[0].destroy()
+            except Exception as e:
+                self.logger.error(f"Erro ao fechar janela: {str(e)}")
+
+        # Delay aumentado: o Inno Setup precisa de tempo para:
+        # 1. Extrair arquivos
+        # 2. Fechar a aplicação via mutex
+        # 3. Sobrescrever os arquivos
+        threading.Timer(2.0, _close_later).start()
+
+        return {"ok": True, "data": None}
+
+    # ===================================================
+    # Plugins
+    # ===================================================
+
+    def list_plugins(self):
+        """Lista todos os plugins instalados"""
+        def _list():
+            plugins = self.plugin_manager.list_plugins()
+            return [
+                {
+                    "name": info.metadata.name,
+                    "version": info.metadata.version,
+                    "author": info.metadata.author,
+                    "description": info.metadata.description,
+                    "plugin_type": info.metadata.plugin_type,
+                    "enabled": info.enabled,
+                    "min_version": info.metadata.min_version,
+                    "dependencies": info.metadata.dependencies,
+                }
+                for info in plugins
+            ]
+        return self._wrap(_list)
+
+    def get_plugin_details(self, plugin_name: str):
+        """Retorna detalhes completos de um plugin"""
+        def _get():
+            info = self.plugin_manager.get_plugin_info(plugin_name)
+            if not info:
+                raise RuntimeError(f"Plugin não encontrado: {plugin_name}")
+            return {
+                "name": info.metadata.name,
+                "version": info.metadata.version,
+                "author": info.metadata.author,
+                "description": info.metadata.description,
+                "plugin_type": info.metadata.plugin_type,
+                "enabled": info.enabled,
+                "path": str(info.path),
+                "min_version": info.metadata.min_version,
+                "dependencies": info.metadata.dependencies,
+                "config_schema": info.metadata.config_schema,
+                "config": info.instance.config if info.instance else {},
+            }
+        return self._wrap(_get)
+
+    def install_plugin_github(self, repo_url: str):
+        """Instala um plugin de um repositório GitHub"""
+        def _install():
+            success = self.plugin_manager.install_from_github(repo_url)
+            if not success:
+                raise RuntimeError("Falha ao instalar plugin. Verifique o link e tente novamente.")
+            self.plugin_manager.discover_plugins()
+            return {"message": "Plugin instalado com sucesso"}
+        
+        return self._wrap(_install, lock=False)
+
+    def install_plugin_local(self, local_path: str):
+        """Instala um plugin de uma pasta local"""
+        def _install():
+            success = self.plugin_manager.install_from_local(local_path)
+            if not success:
+                raise RuntimeError("Pasta inválida ou plugin.json não encontrado.")
+            self.plugin_manager.discover_plugins()
+            return {"message": "Plugin instalado com sucesso"}
+        
+        return self._wrap(_install, lock=False)
+
+    def enable_plugin(self, plugin_name: str):
+        """Ativa um plugin"""
+        def _enable():
+            success = self.plugin_manager.enable_plugin(plugin_name)
+            if not success:
+                raise RuntimeError(f"Erro ao ativar '{plugin_name}'. Verifique os logs.")
+            return {"message": f"Plugin '{plugin_name}' ativado"}
+        
+        return self._wrap(_enable, lock=False)
+
+    def disable_plugin(self, plugin_name: str):
+        """Desativa um plugin"""
+        def _disable():
+            success = self.plugin_manager.disable_plugin(plugin_name)
+            if not success:
+                raise RuntimeError(f"Erro ao desativar '{plugin_name}'.")
+            return {"message": f"Plugin '{plugin_name}' desativado"}
+        
+        return self._wrap(_disable, lock=False)
+
+    def uninstall_plugin(self, plugin_name: str):
+        """Desinstala um plugin"""
+        def _uninstall():
+            success = self.plugin_manager.uninstall_plugin(plugin_name)
+            if not success:
+                raise RuntimeError(f"Erro ao desinstalar '{plugin_name}'.")
+            return {"message": f"Plugin '{plugin_name}' removido"}
+        
+        return self._wrap(_uninstall, lock=False)
+
+    def update_plugin_config(self, plugin_name: str, config: dict):
+        """Atualiza configurações de um plugin"""
+        def _update():
+            plugin = self.plugin_manager.get_plugin(plugin_name)
+            if not plugin:
+                raise RuntimeError("Plugin não ativado ou não encontrado.")
+            plugin.config.update(config)
+            config_file = plugin.plugin_dir / "config.json"
+            plugin.save_config(config_file)
+            return {"message": "Configuração atualizada"}
+        
+        return self._wrap(_update, lock=False)
+
+    def reload_plugins(self):
+        """Redescobre e recarrega plugins"""
+        def _reload():
+            self.plugin_manager.discover_plugins()
+            return {"reloaded": True}
+        
+        return self._wrap(_reload, lock=False)
+
+    # ===================================================
+
+    def _require_current_project(self):
+
+        if self._current_project is None:
+            raise RuntimeError("Nenhum projeto aberto.")
+
+        return self._current_project
