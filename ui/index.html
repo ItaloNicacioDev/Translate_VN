@@ -1244,13 +1244,7 @@
     return true;
   };
 
-  // ============================================================
-  // NAVEGACAO - definida no INICIO para garantir disponibilidade
-  // mesmo que haja erro de sintaxe em qualquer parte posterior
-  // do script.
-  // ============================================================
   window.nav = function nav(id){
-    alert('NAV EXECUTADO: ' + id);
     try{
       var screens = document.querySelectorAll('.screen');
       for(var i=0; i<screens.length; i++){
