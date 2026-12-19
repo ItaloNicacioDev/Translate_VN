@@ -102,6 +102,7 @@ from core.ai_local import LocalAIEngine, PRIORITY_PAIRS
 from core.groq_api import GroqApiEngine
 from core.ai_model_manager import AIModelManager
 from core.credential_manager import credential_manager
+from core.creator_profile_system import CreatorProfileSystem
 
 
 # ===========================================================
@@ -192,6 +193,13 @@ class Api:
         self.groq_api = GroqApiEngine()
         self.model_manager = AIModelManager(
             models_dir=_cache_folder or "models"
+        )
+
+        # ===================================================
+        # Biblioteca de Perfis de Criadores Ren'Py
+        # ===================================================
+        self.creator_profile_system = CreatorProfileSystem(
+            cache_folder=_cache_folder
         )
 
         # Registry de engines disponíveis (intercambiáveis)
@@ -439,9 +447,119 @@ class Api:
 
             warnings = self.extractor.extract_all(info, str(temp_folder))
 
-            return {"temp_folder": str(temp_folder), "warnings": warnings}
+            # ---------- Biblioteca de Perfis de Criadores ----------
+            # Após a extração, analisa a estrutura e consulta/cria
+            # um perfil de criador. Isso não bloqueia a extração;
+            # apenas enriquece o retorno com informações de reconhecimento.
+            extracted_structure = self._analyze_extracted_structure(
+                temp_folder, info
+            )
+            profile_result = self.creator_profile_system.process_extraction(
+                info, extracted_structure, auto_create=True
+            )
+
+            return {
+                "temp_folder": str(temp_folder),
+                "warnings": warnings,
+                "creator_profile": {
+                    "action": profile_result.get("action", "none"),
+                    "confidence": profile_result.get("confidence", 0.0),
+                    "message": profile_result.get("message", ""),
+                    "profile": profile_result.get("profile"),
+                    "adaptation": profile_result.get("adaptation"),
+                },
+            }
 
         return self._wrap(_extract)
+
+    def _analyze_extracted_structure(
+        self,
+        temp_folder: str,
+        game_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        Analisa a estrutura de arquivos extraídos na pasta temp e
+        retorna um dicionário com características relevantes para
+        geração/matching de perfis de criador.
+        """
+        temp_path = Path(temp_folder)
+
+        top_level_dirs: List[str] = []
+        rpy_files: List[str] = []
+        tl_dirs: List[str] = []
+
+        if temp_path.exists():
+            for item in temp_path.iterdir():
+                if item.is_dir() and not item.name.startswith("."):
+                    top_level_dirs.append(item.name)
+
+            for rpy in temp_path.rglob("*.rpy"):
+                rpy_files.append(str(rpy))
+
+            tl_base = temp_path / "tl"
+            if tl_base.exists():
+                for lang_dir in tl_base.iterdir():
+                    if lang_dir.is_dir():
+                        tl_dirs.append(lang_dir.name)
+
+        return {
+            "top_level_directories": top_level_dirs,
+            "rpy_files": rpy_files,
+            "tl_directories": tl_dirs,
+            "total_rpy": len(rpy_files),
+        }
+
+    # ===================================================
+    # API: Biblioteca de Perfis de Criadores
+    # ===================================================
+
+    def list_creator_profiles(self):
+        """Lista todos os perfis de criador cadastrados."""
+
+        def _list():
+            return self.creator_profile_system.list_profiles()
+
+        return self._wrap(_list)
+
+    def get_creator_profile(self, profile_id: str):
+        """Retorna o conteúdo completo de um perfil de criador."""
+
+        def _get():
+            profile = self.creator_profile_system.get_profile(profile_id)
+            if profile is None:
+                raise RuntimeError(f"Perfil '{profile_id}' não encontrado.")
+            return profile
+
+        return self._wrap(_get)
+
+    def delete_creator_profile(self, profile_id: str):
+        """Exclui um perfil de criador da biblioteca."""
+
+        def _delete():
+            return self.creator_profile_system.delete_profile(profile_id)
+
+        return self._wrap(_delete)
+
+    def rename_creator_profile(
+        self, profile_id: str, new_name: str
+    ):
+        """Renomeia um perfil de criador."""
+
+        def _rename():
+            return self.creator_profile_system.rename_profile(
+                profile_id, new_name
+            )
+
+        return self._wrap(_rename)
+
+    def creator_profile_stats(self):
+        """Retorna estatísticas da biblioteca de perfis."""
+
+        def _stats():
+            return self.creator_profile_system.get_stats()
+
+        return self._wrap(_stats)
+
 
     def index_dialogues(self):
 
