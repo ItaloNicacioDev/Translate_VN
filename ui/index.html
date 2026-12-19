@@ -802,7 +802,7 @@
       </div>
 
       <!-- Seleção de pasta de destino -->
-      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalPathCard" style="display:none;">
+      <div class="settings-card" id="aiLocalPathCard" style="margin-bottom:16px;display:none;">
         <div style="margin-bottom:8px;">
           <p class="field-label">Pasta de instalação do modelo</p>
           <div class="field-row">
@@ -1579,8 +1579,12 @@
   // Chamada de API com tratamento de erro padronizado. Todo
   // metodo do gui_api.py devolve {ok, data} ou {ok:false, error}.
   // ===========================================================
-  async function callApi(method, ...args){
+  window.callApi = async function callApi(method, ...args){
     try{
+      if(!window.pywebview || !window.pywebview.api){
+        alert('pywebview.api nao disponivel. Aguarde a aplicacao carregar completamente.');
+        return null;
+      }
       const result = await window.pywebview.api[method](...args);
       if(!result.ok){
         alert(result.error);
@@ -1588,7 +1592,8 @@
       }
       return result.data;
     }catch(err){
-      alert(String(err));
+      alert('Erro na API (' + method + '): ' + String(err));
+      console.error(err);
       return null;
     }
   }
@@ -1871,6 +1876,7 @@
       loadGroqConfig();
     }
     if(id==='profiles'){
+      alert('DEBUG: nav profiles chamado');
       loadCreatorProfiles();
     }
     window.scrollTo({top:0,behavior:'smooth'});
@@ -4297,6 +4303,8 @@
   // de carregar qualquer dado real.
   // ===========================================================
   window.addEventListener('pywebviewready', async () => {
+    console.log('[DEBUG] pywebviewready disparado');
+    console.log('[DEBUG] pywebview.api disponível:', !!window.pywebview.api);
     setTheme('dark');
     await loadSettings();
     await loadLanguages();
