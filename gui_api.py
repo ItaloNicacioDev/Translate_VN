@@ -663,6 +663,10 @@ class Api:
 
         while pending_indices and round_number <= engine.MAX_RETRY_ROUNDS:
 
+            if cancel_event is not None and cancel_event.is_set():
+                interrupted = True
+                break
+
             if round_number > 0:
 
                 wait = engine.RETRY_BACKOFF_SECONDS[
@@ -675,7 +679,17 @@ class Api:
                     f"aguardando {wait}s antes de continuar..."
                 )
 
-                time.sleep(wait)
+                # Espera em fatias curtas: se o usuario cancelar durante
+                # o backoff, nao continua dormindo ate o fim do intervalo.
+                deadline = time.time() + wait
+                while time.time() < deadline:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    time.sleep(min(0.25, max(0.0, deadline - time.time())))
+
+                if cancel_event is not None and cancel_event.is_set():
+                    interrupted = True
+                    break
 
             if getattr(engine, "supports_batched_translation", False):
                 self.logger.info(
@@ -713,7 +727,17 @@ class Api:
             # por texto, que só faz sentido para APIs com rate limit.
             if getattr(engine, "supports_batched_translation", False):
 
-                chunk_size = max(getattr(engine, "BATCH_SIZE", 1), 1)
+                # Pedaços menores que o lote interno do motor: o
+                # cancelamento só é sentido entre pedaços, então limitamos
+                # o tempo máximo de espera sem perder velocidade (16 frases
+                # é o ponto ótimo em CPU com M2M100 INT8).
+                chunk_size = max(
+                    min(
+                        max(getattr(engine, "BATCH_SIZE", 1), 1),
+                        max(getattr(engine, "BATCH_CHECK_SIZE", 16), 1),
+                    ),
+                    1,
+                )
 
                 for offset in range(0, len(pending_indices), chunk_size):
 
@@ -731,14 +755,11 @@ class Api:
                     chunk_texts = [texts[i] for i in chunk_indices]
                     chunk_results, _ = engine.translate_list(chunk_texts)
 
-                    if cancel_event is not None and cancel_event.is_set():
-                        self.logger.warning(
-                            "Tradução cancelada. Descartando o lote em andamento."
-                        )
-                        cancelled_this_round = True
-                        interrupted = True
-                        break
-
+                    # Aproveita o lote que já terminou, mesmo que o
+                    # cancelamento tenha chegado durante a inferência.
+                    # Antes essas linhas eram descartadas ("descartando o
+                    # lote em andamento") e o usuario nao via o progresso
+                    # feito ate ali.
                     with lock:
                         for i, (translated, ok) in zip(
                             chunk_indices, chunk_results
@@ -750,6 +771,15 @@ class Api:
                             else:
                                 still_pending.append(i)
                         report_progress()
+
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.logger.warning(
+                            "Tradução cancelada. Lote concluído aproveitado; "
+                            "o restante fica pendente."
+                        )
+                        cancelled_this_round = True
+                        interrupted = True
+                        break
 
             else:
 
@@ -764,52 +794,64 @@ class Api:
 
                 try:
 
-                    futures = [
-                        executor.submit(process, index)
+                    pending_futures = {
+                        executor.submit(process, index): index
                         for index in pending_indices
-                    ]
+                    }
 
-                    for future in concurrent.futures.as_completed(futures):
+                    while pending_futures:
 
-                        index, translated, ok = future.result()
+                        # Espera curta em vez de as_completed(): assim o
+                        # cancelamento é sentido em ~0,25s mesmo se a API
+                        # estiver demorando para responder.
+                        done, pending_futures = concurrent.futures.wait(
+                            pending_futures,
+                            timeout=0.25,
+                            return_when=concurrent.futures.FIRST_COMPLETED,
+                        )
 
-                        results[index] = (translated, ok)
+                        for future in done:
 
-                        with lock:
+                            index, translated, ok = future.result()
 
-                            completed += 1
+                            results[index] = (translated, ok)
 
-                            if ok:
-                                success_count += 1
-                            else:
-                                still_pending.append(index)
+                            with lock:
 
-                            report_progress()
+                                completed += 1
 
-                            if (
-                                engine.BATCH_PAUSE_SECONDS > 0
-                                and completed % engine.BATCH_SIZE == 0
-                                and completed != len(pending_indices)
-                            ):
+                                if ok:
+                                    success_count += 1
+                                else:
+                                    still_pending.append(index)
 
-                                self.logger.info(
-                                    f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
-                                    f"a cada {engine.BATCH_SIZE} linhas, pra "
-                                    "evitar bloqueio por uso excessivo..."
-                                )
+                                report_progress()
 
-                                time.sleep(engine.BATCH_PAUSE_SECONDS)
+                                if (
+                                    engine.BATCH_PAUSE_SECONDS > 0
+                                    and completed % engine.BATCH_SIZE == 0
+                                    and completed != len(pending_indices)
+                                ):
+
+                                    self.logger.info(
+                                        f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
+                                        f"a cada {engine.BATCH_SIZE} linhas, "
+                                        "pra evitar bloqueio por uso excessivo..."
+                                    )
+
+                                    time.sleep(engine.BATCH_PAUSE_SECONDS)
 
                         if cancel_event is not None and cancel_event.is_set():
 
                             self.logger.warning(
-                                "Tradução cancelada. Aguardando as tarefas "
-                                "que já estão em andamento terminarem "
-                                "(alguns segundos)..."
+                                "Tradução cancelada. Tarefas pendentes "
+                                "abortadas; as concluídas são aproveitadas."
                             )
 
+                            # wait=False: não congela a GUI esperando as
+                            # chamadas de API que já estavam em voo.
                             executor.shutdown(
-                                wait=True, cancel_futures=True
+                                wait=False, cancel_futures=True
                             )
 
                             cancelled_this_round = True
@@ -823,7 +865,7 @@ class Api:
 
                 except Exception:
 
-                    executor.shutdown(wait=True, cancel_futures=True)
+                    executor.shutdown(wait=False, cancel_futures=True)
 
                     raise
 
