@@ -376,7 +376,11 @@ class Api:
                 dry_run=True,
             )
 
-            return self.project_manager.open(name)
+            project = self.project_manager.open(name)
+            # Marca como projeto corrente para que a app reconheça o
+            # recém-criado (sem isso o projeto ficava "órfano" na UI).
+            self._current_project = project
+            return project
 
         return self._wrap(_create)
 
