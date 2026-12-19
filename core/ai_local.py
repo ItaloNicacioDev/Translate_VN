@@ -406,7 +406,9 @@ class LocalAIEngine(TranslationEngine):
             # M2M100 exige o token de idioma de origem no início da sequência
             # e o token de idioma alvo como prefixo do decoder. No vocabulário
             # do CT2 esses tokens são "__ja__", "__pt__", etc.
-            tokens = [self._m2m_lang_token(source)] + pieces
+            # O conversor CT2 marca add_source_eos=false: o tokenizer
+            # SentencePiece não adiciona </s>, então fazemos isso aqui.
+            tokens = [self._m2m_lang_token(source)] + pieces + ["</s>"]
             result = self._model.translate_batch(
                 [tokens],
                 batch_type="tokens",
@@ -473,7 +475,9 @@ class LocalAIEngine(TranslationEngine):
                     continue
                 source = self._resolve_m2m_code(self._source_language, t)
                 pieces = self._tokenize(t)
-                token_batch.append([self._m2m_lang_token(source)] + pieces)
+                token_batch.append(
+                    [self._m2m_lang_token(source)] + pieces + ["</s>"]
+                )
                 valid_indices.append(i)
 
             try:
