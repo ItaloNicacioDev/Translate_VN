@@ -672,108 +672,155 @@ class Api:
 
                 time.sleep(wait)
 
-            self.logger.info(
-                f"Traduzindo {len(pending_indices)} texto(s) "
-                f"({engine.MAX_WORKERS} em paralelo)..."
-            )
+            if getattr(engine, "supports_batched_translation", False):
+                self.logger.info(
+                    f"Traduzindo {len(pending_indices)} texto(s) "
+                    f"(lotes de {getattr(engine, 'BATCH_SIZE', 1)})..."
+                )
+            else:
+                self.logger.info(
+                    f"Traduzindo {len(pending_indices)} texto(s) "
+                    f"({engine.MAX_WORKERS} em paralelo)..."
+                )
 
             still_pending = []
             completed = 0
             lock = threading.Lock()
 
-            def process(index):
-                time.sleep(engine.REQUEST_DELAY_SECONDS)
-                translated, ok = engine.translate(texts[index])
-                return index, translated, ok
-
-            executor = concurrent.futures.ThreadPoolExecutor(
-                max_workers=engine.MAX_WORKERS
-            )
+            def report_progress():
+                elapsed = time.time() - start_time
+                remaining_texts = total - success_count
+                eta_seconds = None
+                if success_count >= 5 and elapsed > 1:
+                    rate = success_count / elapsed
+                    eta_seconds = remaining_texts / rate if rate > 0 else None
+                if progress_callback is not None:
+                    try:
+                        progress_callback(success_count, total, eta_seconds)
+                    except Exception:
+                        pass
 
             cancelled_this_round = False
 
-            try:
+            # Motores que suportam inferência em lote (ex.: IA Local com
+            # CTranslate2) traduzem várias linhas de uma vez. Isso é muito
+            # mais rápido que uma chamada por linha e evita o delay artificial
+            # por texto, que só faz sentido para APIs com rate limit.
+            if getattr(engine, "supports_batched_translation", False):
 
-                futures = [
-                    executor.submit(process, index)
-                    for index in pending_indices
-                ]
+                chunk_size = max(getattr(engine, "BATCH_SIZE", 1), 1)
 
-                for future in concurrent.futures.as_completed(futures):
-
-                    index, translated, ok = future.result()
-
-                    results[index] = (translated, ok)
-
-                    with lock:
-
-                        completed += 1
-
-                        if ok:
-                            success_count += 1
-                        else:
-                            still_pending.append(index)
-
-                        elapsed = time.time() - start_time
-
-                        remaining_texts = total - success_count
-
-                        eta_seconds = None
-
-                        if success_count >= 5 and elapsed > 1:
-
-                            rate = success_count / elapsed
-
-                            eta_seconds = (
-                                remaining_texts / rate if rate > 0 else None
-                            )
-
-                        if progress_callback is not None:
-
-                            try:
-                                progress_callback(
-                                    success_count, total, eta_seconds
-                                )
-                            except Exception:
-                                pass
-
-                        if (
-                            completed % engine.BATCH_SIZE == 0
-                            and completed != len(pending_indices)
-                        ):
-
-                            self.logger.info(
-                                f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
-                                f"a cada {engine.BATCH_SIZE} linhas, pra "
-                                "evitar bloqueio por uso excessivo..."
-                            )
-
-                            time.sleep(engine.BATCH_PAUSE_SECONDS)
+                for offset in range(0, len(pending_indices), chunk_size):
 
                     if cancel_event is not None and cancel_event.is_set():
-
                         self.logger.warning(
-                            "Tradução cancelada. Aguardando as tarefas "
-                            "que já estão em andamento terminarem "
-                            "(alguns segundos)..."
+                            "Tradução cancelada. Abortando entre lotes."
                         )
-
-                        executor.shutdown(wait=True, cancel_futures=True)
-
                         cancelled_this_round = True
-
                         interrupted = True
-
                         break
 
-                if not cancelled_this_round:
-                    executor.shutdown(wait=True)
+                    chunk_indices = pending_indices[
+                        offset:offset + chunk_size
+                    ]
+                    chunk_texts = [texts[i] for i in chunk_indices]
+                    chunk_results, _ = engine.translate_list(chunk_texts)
 
-            except Exception:
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.logger.warning(
+                            "Tradução cancelada. Descartando o lote em andamento."
+                        )
+                        cancelled_this_round = True
+                        interrupted = True
+                        break
 
-                executor.shutdown(wait=True, cancel_futures=True)
+                    with lock:
+                        for i, (translated, ok) in zip(
+                            chunk_indices, chunk_results
+                        ):
+                            results[i] = (translated, ok)
+                            completed += 1
+                            if ok:
+                                success_count += 1
+                            else:
+                                still_pending.append(i)
+                        report_progress()
 
-                raise
+            else:
+
+                def process(index):
+                    time.sleep(engine.REQUEST_DELAY_SECONDS)
+                    translated, ok = engine.translate(texts[index])
+                    return index, translated, ok
+
+                executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=engine.MAX_WORKERS
+                )
+
+                try:
+
+                    futures = [
+                        executor.submit(process, index)
+                        for index in pending_indices
+                    ]
+
+                    for future in concurrent.futures.as_completed(futures):
+
+                        index, translated, ok = future.result()
+
+                        results[index] = (translated, ok)
+
+                        with lock:
+
+                            completed += 1
+
+                            if ok:
+                                success_count += 1
+                            else:
+                                still_pending.append(index)
+
+                            report_progress()
+
+                            if (
+                                engine.BATCH_PAUSE_SECONDS > 0
+                                and completed % engine.BATCH_SIZE == 0
+                                and completed != len(pending_indices)
+                            ):
+
+                                self.logger.info(
+                                    f"Pausa de {engine.BATCH_PAUSE_SECONDS}s "
+                                    f"a cada {engine.BATCH_SIZE} linhas, pra "
+                                    "evitar bloqueio por uso excessivo..."
+                                )
+
+                                time.sleep(engine.BATCH_PAUSE_SECONDS)
+
+                        if cancel_event is not None and cancel_event.is_set():
+
+                            self.logger.warning(
+                                "Tradução cancelada. Aguardando as tarefas "
+                                "que já estão em andamento terminarem "
+                                "(alguns segundos)..."
+                            )
+
+                            executor.shutdown(
+                                wait=True, cancel_futures=True
+                            )
+
+                            cancelled_this_round = True
+
+                            interrupted = True
+
+                            break
+
+                    if not cancelled_this_round:
+                        executor.shutdown(wait=True)
+
+                except Exception:
+
+                    executor.shutdown(wait=True, cancel_futures=True)
+
+                    raise
 
             pending_indices = still_pending
             round_number += 1
