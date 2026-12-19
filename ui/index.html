@@ -930,6 +930,18 @@
           <button class="btn" onclick="nav('ai-local')" style="margin-left:auto;">Acessar IA Local →</button>
         </div>
       </div>
+
+      <div class="settings-card" style="margin-top:16px;">
+        <div>
+          <p class="row-title" data-i18n="cache_folder_title">Pasta de cache de tradução</p>
+          <p class="row-desc" data-i18n="cache_folder_desc">Onde o app guarda arquivos temporários de tradução (memória, lotes, etc.). Deixe vazio para usar o padrão do app. Escolha um disco diferente de C:\ para não poluir o sistema.</p>
+        </div>
+        <div class="field-row">
+          <input class="field-input" id="translationCacheFolder" placeholder="Ex: D:\CacheTranslateVN" />
+          <button class="btn ghost" onclick="escolherPasta('translationCacheFolder')" data-i18n="pick_folder_btn">Escolher pasta</button>
+        </div>
+      </div>
+
     </div>
   </section>
 
@@ -1197,6 +1209,9 @@
       auto_backup_title:'Backup automático', auto_backup_desc:'Sugere criar backup por padrão ao aplicar uma tradução.',
       default_lang_title:'Idioma de tradução padrão', default_lang_desc:'Usado como destino sempre que um novo projeto é criado.',
       save_config_btn:'Salvar configurações', config_saved_banner:'Configurações salvas.',
+      cache_folder_title:'Pasta de cache de tradução',
+      cache_folder_desc:'Onde o app guarda arquivos temporários de tradução (memória, lotes, etc.). Deixe vazio para usar o padrão do app. Escolha um disco diferente de C:\\ para não poluir o sistema.',
+      pick_folder_btn:'Escolher pasta',
       project_eyebrow:'Projeto', side_detect:'Detectar jogo', side_extract:'Extrair arquivos', side_memory:'Memória de tradução',
       side_read:'Ler diálogos (indexar)', side_translate:'Traduzir automaticamente', side_review:'Revisar / editar diálogos',
       side_generate:'Gerar pacote de tradução', side_apply:'Aplicar tradução', side_remove:'Remover tradução',
@@ -1328,6 +1343,9 @@
       auto_backup_title:'Automatic backup', auto_backup_desc:'Suggests creating a backup by default when applying a translation.',
       default_lang_title:'Default translation language', default_lang_desc:'Used as the target whenever a new project is created.',
       save_config_btn:'Save settings', config_saved_banner:'Settings saved.',
+      cache_folder_title:'Translation cache folder',
+      cache_folder_desc:'Where the app stores temporary translation files (memory, batches, etc.). Leave empty to use the app default. Pick a drive other than C:\\ to avoid cluttering the system drive.',
+      pick_folder_btn:'Choose folder',
       project_eyebrow:'Project', side_detect:'Detect game', side_extract:'Extract files', side_memory:'Translation memory',
       side_read:'Read dialogue (index)', side_translate:'Translate automatically', side_review:'Review / edit dialogue',
       side_generate:'Generate translation package', side_apply:'Apply translation', side_remove:'Remove translation',
@@ -2263,11 +2281,17 @@
     setTheme(settings.theme === 'light' ? 'light' : 'dark');
     state.autoBackup = !!settings.auto_backup;
     document.getElementById('autoBackupSwitch').classList.toggle('active', state.autoBackup);
+    const cacheInput = document.getElementById('translationCacheFolder');
+    if(cacheInput && settings.translation_cache_folder){
+      cacheInput.value = settings.translation_cache_folder;
+    }
   }
   async function salvarConfig(){
+    const cacheInput = document.getElementById('translationCacheFolder');
     const result = await callApi('save_settings', {
       theme: state.theme,
-      auto_backup: state.autoBackup
+      auto_backup: state.autoBackup,
+      translation_cache_folder: cacheInput ? cacheInput.value.trim() : ''
     });
     if(result === null) return;
     const banner = document.getElementById('configBanner');
