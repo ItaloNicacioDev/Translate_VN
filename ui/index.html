@@ -1959,17 +1959,25 @@
 
   /* Hugging Face */
   async function loadHuggingFaceModels(){
-    var r = await callApi('open_hf_browser');
-    var box = $('hfLoadContainer');
-    if(r === null){
-      box.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Navegador do Hugging Face indisponível neste ambiente.</div>';
+    try{
+      var r = await callApi('load_huggingface_models');
+      var box = $('hfLoadContainer');
+      if(!r){
+        box.innerHTML = '<div style="color:var(--danger);font-size:13px;">Falha ao iniciar o navegador Hugging Face.</div>';
+      } else {
+        box.innerHTML = '';
+      }
+    }catch(e){
+      console.error('Erro ao abrir navegador Hugging Face:', e);
+      var box = $('hfLoadContainer');
+      if(box) box.innerHTML = '<div style="color:var(--danger);font-size:13px;">Erro ao abrir o Hugging Face.</div>';
     }
   }
-  async function hfBack(){ await callApi('hf_back'); }
-  async function hfForward(){ await callApi('hf_forward'); }
-  async function hfRefresh(){ await callApi('hf_refresh'); }
-  async function hfClose(){ await callApi('hf_close'); }
-  async function returnToTranslateVN(){ await hfClose(); nav('providers'); }
+  async function hfBack(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfForward(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfRefresh(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfClose(){ try{ await callApi('load_translatevn_ui'); }catch(e){ console.error(e); } }
+  async function returnToTranslateVN(){ try{ await callApi('load_translatevn_ui'); }catch(e){ console.error(e); } }
   window.onHfUrlChanged = function(url){ $('hfUrlDisplay').textContent = url || ''; };
 
   /* ---------- Perfis de criadores ---------- */
