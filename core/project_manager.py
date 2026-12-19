@@ -216,9 +216,17 @@ class ProjectManager:
 
         return self.projects_folder / name
 
-    def get_temp_folder(self, name: str) -> Path:
+    def get_temp_folder(self, name: str, cache_folder: str | None = None) -> Path:
 
-        folder = self.get_folder(name) / "temp"
+        # Quando o usuário definiu uma pasta de cache de tradução (qualquer
+        # disco, ex: D:\), usamos ela como base para não poluir o C:\. Criamos
+        # uma subpasta por projeto dentro do cache para não misturar projetos.
+        if cache_folder:
+            base = Path(cache_folder)
+            folder = base / name / "temp"
+        else:
+            folder = self.get_folder(name) / "temp"
+
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
