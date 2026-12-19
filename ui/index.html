@@ -942,6 +942,14 @@
         </div>
       </div>
 
+      <div class="settings-card" style="margin-top:16px; border-left:4px solid var(--warning);">
+        <div>
+          <p class="row-title" data-i18n="retranslate_title">Retraduzir todos os diálogos</p>
+          <p class="row-desc" data-i18n="retranslate_desc">Marca todos os diálogos do projeto como pendentes novamente, limpando traduções anteriores (útil se o idioma de origem foi corrigido e algumas falas ficaram com o idioma errado). Depois, rode a tradução normalmente.</p>
+        </div>
+        <button class="btn" onclick="resetAllTranslations()" data-i18n="retranslate_btn">Retraduzir tudo</button>
+      </div>
+
     </div>
   </section>
 
@@ -1212,6 +1220,11 @@
       cache_folder_title:'Pasta de cache de tradução',
       cache_folder_desc:'Onde o app guarda arquivos temporários de tradução (memória, lotes, etc.). Deixe vazio para usar o padrão do app. Escolha um disco diferente de C:\\ para não poluir o sistema.',
       pick_folder_btn:'Escolher pasta',
+      retranslate_title:'Retraduzir todos os diálogos',
+      retranslate_desc:'Marca todos os diálogos do projeto como pendentes novamente, limpando traduções anteriores (útil se o idioma de origem foi corrigido e algumas falas ficaram com o idioma errado). Depois, rode a tradução normalmente.',
+      retranslate_btn:'Retraduzir tudo',
+      retranslate_confirm:'Isso vai limpar TODAS as traduções do projeto e marcar tudo como pendente. Deseja continuar?',
+      retranslate_done:'{count} diálogo(s) marcado(s) como pendente. Rode a tradução agora.',
       project_eyebrow:'Projeto', side_detect:'Detectar jogo', side_extract:'Extrair arquivos', side_memory:'Memória de tradução',
       side_read:'Ler diálogos (indexar)', side_translate:'Traduzir automaticamente', side_review:'Revisar / editar diálogos',
       side_generate:'Gerar pacote de tradução', side_apply:'Aplicar tradução', side_remove:'Remover tradução',
@@ -1346,6 +1359,11 @@
       cache_folder_title:'Translation cache folder',
       cache_folder_desc:'Where the app stores temporary translation files (memory, batches, etc.). Leave empty to use the app default. Pick a drive other than C:\\ to avoid cluttering the system drive.',
       pick_folder_btn:'Choose folder',
+      retranslate_title:'Retranslate all dialogues',
+      retranslate_desc:'Marks all project dialogues as pending again, clearing previous translations (useful if the source language was corrected and some lines ended up in the wrong language). Then run translation normally.',
+      retranslate_btn:'Retranslate all',
+      retranslate_confirm:'This will clear ALL translations in the project and mark everything as pending. Continue?',
+      retranslate_done:'{count} dialogue(s) marked as pending. Run translation now.',
       project_eyebrow:'Project', side_detect:'Detect game', side_extract:'Extract files', side_memory:'Translation memory',
       side_read:'Read dialogue (index)', side_translate:'Translate automatically', side_review:'Review / edit dialogue',
       side_generate:'Generate translation package', side_apply:'Apply translation', side_remove:'Remove translation',
@@ -2294,6 +2312,16 @@
       translation_cache_folder: cacheInput ? cacheInput.value.trim() : ''
     });
     if(result === null) return;
+    const banner = document.getElementById('configBanner');
+    banner.classList.add('show');
+    setTimeout(()=>banner.classList.remove('show'), 2200);
+  }
+
+  async function resetAllTranslations(){
+    if(!confirm(tr('retranslate_confirm'))) return;
+    const result = await callApi('reset_all_translations');
+    if(!result) return;
+    alert(tr('retranslate_done').replace('{count}', result.reset || 0));
     const banner = document.getElementById('configBanner');
     banner.classList.add('show');
     setTimeout(()=>banner.classList.remove('show'), 2200);
