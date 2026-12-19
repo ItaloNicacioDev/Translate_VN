@@ -95,9 +95,14 @@ class LocalAIEngine(TranslationEngine):
         "target_language",
     ]
 
-    def __init__(self):
+    def __init__(self, models_dir: Optional[str] = None):
         self.logger = Logger()
-        self.model_manager = AIModelManager()
+        # Quando o usuário definiu uma pasta de cache de tradução, o modelo
+        # local (download, conversão CT2 e arquivos do modelo) fica nela,
+        # evitando poluir o disco C:\.
+        self.model_manager = (
+            AIModelManager(models_dir=models_dir) if models_dir else AIModelManager()
+        )
 
         # Estado do motor
         self._model = None              # instância ctranslate2.Translator
