@@ -321,6 +321,12 @@ class ProjectManager:
 
         self.database.restore_dialogue(dialogue_id)
 
+    def reset_all_translations(self, project_id: int) -> int:
+        """Marca todos os diálogos do projeto como 'pending' para
+        re-tradução completa. Retorna a quantidade de linhas afetadas."""
+
+        return self.database.reset_all_translations(project_id)
+
     # ===================================================
     # CRUD de idiomas
     # ===================================================
