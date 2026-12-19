@@ -561,14 +561,24 @@ class Api:
                 finally:
                     self._translate_cancel_event = None
 
-            # Junta memória + traduções novas, na ordem de unique_texts
+            # Junta memória + traduções novas, na ordem de unique_texts.
+            # Índice em dict (O(1)) em vez de list.index() (O(n)): com
+            # 16 mil textos o list.index() virava O(n²) e travava a GUI
+            # ao finalizar/cancelar.
+            new_index_by_text = {
+                text: i for i, text in enumerate(texts_to_translate)
+            }
+
             results = []
             for text in unique_texts:
                 if text in memory_results:
                     results.append(memory_results[text])
                 else:
-                    idx = texts_to_translate.index(text)
-                    results.append(new_results[idx])
+                    idx = new_index_by_text[text]
+                    if idx < len(new_results):
+                        results.append(new_results[idx])
+                    else:
+                        results.append((text, False))
 
             # Salva as traduções novas na memória para reaproveitamento
             # futuro. UM commit só para todas (save_translation_memory_bulk)
@@ -691,10 +701,24 @@ class Api:
                     interrupted = True
                     break
 
-            if getattr(engine, "supports_batched_translation", False):
+            use_batches = getattr(engine, "supports_batched_translation", False)
+
+            # Pedaços menores que o lote interno do motor: o cancelamento
+            # só é sentido entre pedaços, então limitamos o tempo máximo
+            # de espera sem perder velocidade (16 frases é o ponto ótimo
+            # em CPU com M2M100 INT8).
+            chunk_size = max(
+                min(
+                    max(getattr(engine, "BATCH_SIZE", 1), 1),
+                    max(getattr(engine, "BATCH_CHECK_SIZE", 16), 1),
+                ),
+                1,
+            )
+
+            if use_batches:
                 self.logger.info(
                     f"Traduzindo {len(pending_indices)} texto(s) "
-                    f"(lotes de {getattr(engine, 'BATCH_SIZE', 1)})..."
+                    f"(lotes de {chunk_size})..."
                 )
             else:
                 self.logger.info(
@@ -725,19 +749,7 @@ class Api:
             # CTranslate2) traduzem várias linhas de uma vez. Isso é muito
             # mais rápido que uma chamada por linha e evita o delay artificial
             # por texto, que só faz sentido para APIs com rate limit.
-            if getattr(engine, "supports_batched_translation", False):
-
-                # Pedaços menores que o lote interno do motor: o
-                # cancelamento só é sentido entre pedaços, então limitamos
-                # o tempo máximo de espera sem perder velocidade (16 frases
-                # é o ponto ótimo em CPU com M2M100 INT8).
-                chunk_size = max(
-                    min(
-                        max(getattr(engine, "BATCH_SIZE", 1), 1),
-                        max(getattr(engine, "BATCH_CHECK_SIZE", 16), 1),
-                    ),
-                    1,
-                )
+            if use_batches:
 
                 for offset in range(0, len(pending_indices), chunk_size):
 
