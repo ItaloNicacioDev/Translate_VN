@@ -60,7 +60,7 @@ class CreatorProfileLibrary:
 
         # Determina o diretório de dados base.
         # Se o usuário definiu uma pasta de cache de tradução, usamos ela
-        # como base para não poluir o disco C:\. Criamos uma subpasta
+        # como base para não poluir o disco C:. Criamos uma subpasta
         # dedicada para perfis dentro dela.
         if cache_folder:
             base = Path(cache_folder)
