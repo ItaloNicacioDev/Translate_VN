@@ -53,6 +53,11 @@ class TranslationEngine(ABC):
     REQUEST_DELAY_SECONDS: float = 0.05
     BATCH_SIZE: int = 8
     BATCH_PAUSE_SECONDS: float = 0
+    # Tamanho do pedaço enviado de cada vez pelo harness da GUI quando o
+    # motor usa inferência em lote. O cancelamento só é verificado entre
+    # pedaços: com frases longas, um lote de 32 pode levar ~5s. 16 mantém
+    # a velocidade e reduz a espera para ~2s.
+    BATCH_CHECK_SIZE: int = 16
     # True quando o motor implementa translate_list() com inferência em lote
     # (ex.: CTranslate2). Nesse caso o harness da GUI usa lotes em vez de
     # uma thread por linha.
