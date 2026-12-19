@@ -570,19 +570,24 @@ class Api:
                     idx = texts_to_translate.index(text)
                     results.append(new_results[idx])
 
-            # Salva as traduções novas na memória para reaproveitamento futuro
-            saved_to_memory = 0
-            for text, (translated, ok) in zip(texts_to_translate, new_results):
-                if ok and translated:
-                    self.project_manager.save_translation_memory(
-                        text, translated, memory_source, memory_target
-                    )
-                    saved_to_memory += 1
-
-            if saved_to_memory:
+            # Salva as traduções novas na memória para reaproveitamento
+            # futuro. UM commit só para todas (save_translation_memory_bulk)
+            # -- salvar uma a uma travava a GUI por vários segundos ao
+            # cancelar uma tradução grande.
+            memory_entries = [
+                (text, translated, memory_source, memory_target)
+                for text, (translated, ok) in zip(
+                    texts_to_translate, new_results
+                )
+                if ok and translated
+            ]
+            if memory_entries:
+                self.project_manager.save_translation_memory_bulk(
+                    memory_entries
+                )
                 self.logger.info(
-                    f"{saved_to_memory} string(es) salva(s) na memória "
-                    "de tradução."
+                    f"{len(memory_entries)} string(es) salva(s) na memória "
+                    "de tradução (1 commit)."
                 )
 
             updates = []
