@@ -150,6 +150,19 @@ class AIModelManager:
         "*.spm",
     ]
 
+    # Arquivos de tokenizer que devem acompanhar o modelo CTranslate2.
+    # O conversor gera shared_vocabulary.json, mas nao copia o modelo
+    # SentencePiece original -- sem ele o motor local nao consegue
+    # tokenizar o texto de entrada corretamente.
+    TOKENIZER_FILES = [
+        "sentencepiece.bpe.model",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+        "vocab.json",
+        "added_tokens.json",
+        "tokenizer.json",
+    ]
+
     # Catálogo de modelos suportados.
     CATALOG: Dict[str, ModelEntry] = {
         "m2m100_418m_int8": ModelEntry(
@@ -936,6 +949,64 @@ class AIModelManager:
             ev.set()
         return True
 
+    def copy_tokenizer_files(self, source_dir, target_dir) -> List[str]:
+        """
+        Copia os arquivos de tokenizer do download original para o diretório
+        do modelo convertido. Necessário porque o ct2-transformers-converter
+        gera apenas shared_vocabulary.json (vocabulário CT2), sem o arquivo
+        SentencePiece usado para tokenizar texto.
+        """
+        src_dir = Path(source_dir)
+        dst_dir = Path(target_dir)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        copied: List[str] = []
+        for name in self.TOKENIZER_FILES:
+            src = src_dir / name
+            if src.exists():
+                shutil.copy2(str(src), str(dst_dir / name))
+                copied.append(name)
+        if copied:
+            self.logger.info(f"Tokenizer copiado para {dst_dir}: {', '.join(copied)}")
+        return copied
+
+    def ensure_tokenizer_files(self, repo_id: str, target_dir) -> Optional[Path]:
+        """
+        Garante que o diretório do modelo tenha um arquivo de tokenizer
+        SentencePiece. Se não houver, baixa os arquivos necessários do
+        Hugging Face (somente tokenizer, nunca os pesos do modelo).
+
+        Retorna o caminho do arquivo .model encontrado/baixado ou None.
+        """
+        target = Path(target_dir)
+        target.mkdir(parents=True, exist_ok=True)
+
+        existing = list(target.glob("*.model")) + list(target.glob("**/*.model"))
+        if existing:
+            return existing[0]
+
+        try:
+            import requests  # noqa: F401
+        except Exception:
+            self.logger.error("requests não instalado; não é possível buscar tokenizer.")
+            return None
+
+        for name in self.TOKENIZER_FILES:
+            dst = target / name
+            if dst.exists():
+                continue
+            try:
+                resp = requests.get(
+                    f"https://huggingface.co/{repo_id}/resolve/main/{name}",
+                    timeout=60,
+                )
+                if resp.status_code == 200:
+                    dst.write_bytes(resp.content)
+            except Exception as exc:
+                self.logger.warning(f"Falha ao baixar tokenizer {name}: {exc}")
+
+        existing = list(target.glob("*.model")) + list(target.glob("**/*.model"))
+        return existing[0] if existing else None
+
     def _cleanup_temp(self, model_id: str) -> None:
         """Remove diretório temporário de download."""
         temp_dir = self._temp_dirs.pop(model_id, None)
@@ -1357,6 +1428,11 @@ class AIModelManager:
                 cancel_event=cancel_event,
                 work_dir=str(final_dir.parent),  # mesmo volume do destino
             )
+            if conv_result["ok"]:
+                # Copia o tokenizer original para o modelo convertido ANTES
+                # de remover os arquivos baixados (o conversor não faz isso).
+                self.copy_tokenizer_files(temp_dl_dir, conv_result["temp_conversion_dir"])
+
             # Limpa arquivos originais baixados (não são mais necessários após conversão)
             try:
                 shutil.rmtree(temp_dl_dir, ignore_errors=True)
@@ -1906,6 +1982,8 @@ class AIModelManager:
                 cancel_event=cancel_event,
                 work_dir=str(final_dir.parent),
             )
+            if conv_result["ok"]:
+                self.copy_tokenizer_files(temp_dl_dir, conv_result["temp_conversion_dir"])
             if not conv_result["ok"]:
                 return conv_result
 
