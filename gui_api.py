@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import concurrent.futures
+from pathlib import Path
 from typing import Optional, Dict, List, Any
 
 # ===========================================================
@@ -1772,6 +1773,31 @@ class Api:
                     "error": validation.get("error"),
                 }
             return {"path": "", "valid": False, "error": "Caminho vazio."}
+
+        return self._wrap(_set)
+
+    def get_translation_cache_folder(self) -> str:
+        """Retorna a pasta de cache de tradução salva (pode estar vazia)."""
+        def _get():
+            config = self.project_manager.config
+            return {"path": config.get("translation_cache_folder", "") or ""}
+
+        return self._wrap(_get, lock=False)
+
+    def set_translation_cache_folder(self, path: str):
+        """Define a pasta de cache de tradução (qualquer disco). Cria a pasta se necessário."""
+        def _set():
+            config = self.project_manager.config
+            path = (path or "").strip()
+            config.update({
+                "translation_cache_folder": path,
+            })
+            if path:
+                try:
+                    Path(path).mkdir(parents=True, exist_ok=True)
+                except Exception as exc:
+                    return {"path": path, "ok": False, "error": str(exc)}
+            return {"path": path, "ok": True}
 
         return self._wrap(_set)
 
