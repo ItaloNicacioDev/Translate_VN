@@ -1923,17 +1923,27 @@
   state.selectedProfileId = null;
 
   async function loadCreatorProfiles(){
-    const result = await callApi('list_creator_profiles');
-    if(result) state.creatorProfiles = result;
-    renderCreatorProfiles();
-    loadCreatorProfileStats();
+    try{
+      const result = await callApi('list_creator_profiles');
+      if(result) state.creatorProfiles = result;
+      renderCreatorProfiles();
+      loadCreatorProfileStats();
+    }catch(e){
+      alert('Erro ao carregar perfis: ' + String(e));
+      console.error(e);
+    }
   }
 
   async function loadCreatorProfileStats(){
-    const result = await callApi('creator_profile_stats');
-    if(result){
-      document.getElementById('profilesStatTotalVal').textContent = result.total_profiles || 0;
-      document.getElementById('profilesStatRecognizedVal').textContent = result.total_games_recognized || 0;
+    try{
+      const result = await callApi('creator_profile_stats');
+      if(result){
+        document.getElementById('profilesStatTotalVal').textContent = result.total_profiles || 0;
+        document.getElementById('profilesStatRecognizedVal').textContent = result.total_games_recognized || 0;
+      }
+    }catch(e){
+      alert('Erro ao carregar estatísticas: ' + String(e));
+      console.error(e);
     }
   }
 
@@ -1958,58 +1968,78 @@
   }
 
   async function selectProfile(profileId){
-    state.selectedProfileId = profileId;
-    const result = await callApi('get_creator_profile', profileId);
-    if(!result) return;
-    const p = result;
+    try{
+      state.selectedProfileId = profileId;
+      const result = await callApi('get_creator_profile', profileId);
+      if(!result) return;
+      const p = result;
 
-    document.getElementById('profilesList').style.display = 'none';
-    const detail = document.getElementById('profilesDetail');
-    detail.style.display = 'block';
+      document.getElementById('profilesList').style.display = 'none';
+      const detail = document.getElementById('profilesDetail');
+      detail.style.display = 'block';
 
-    document.getElementById('detailProfileName').textContent = p.profile_name || '';
-    document.getElementById('detailProfileId').textContent = p.profile_id || '';
-    document.getElementById('detailCreatedAt').textContent = p.metadata?.created_at || '—';
-    document.getElementById('detailLastUsed').textContent = p.metadata?.last_used || '—';
-    document.getElementById('detailGamesRecognized').textContent = p.metadata?.games_recognized || 0;
+      document.getElementById('detailProfileName').textContent = p.profile_name || '';
+      document.getElementById('detailProfileId').textContent = p.profile_id || '';
+      document.getElementById('detailCreatedAt').textContent = p.metadata?.created_at || '—';
+      document.getElementById('detailLastUsed').textContent = p.metadata?.last_used || '—';
+      document.getElementById('detailGamesRecognized').textContent = p.metadata?.games_recognized || 0;
 
-    const fp = p.creator_fingerprint || {};
-    document.getElementById('detailFingerprint').textContent = JSON.stringify(fp, null, 2);
-    const ts = p.translation_structure || {};
-    document.getElementById('detailTranslation').textContent = JSON.stringify(ts, null, 2);
-    const ir = p.installation_rules || {};
-    document.getElementById('detailInstall').textContent = JSON.stringify(ir, null, 2);
+      const fp = p.creator_fingerprint || {};
+      document.getElementById('detailFingerprint').textContent = JSON.stringify(fp, null, 2);
+      const ts = p.translation_structure || {};
+      document.getElementById('detailTranslation').textContent = JSON.stringify(ts, null, 2);
+      const ir = p.installation_rules || {};
+      document.getElementById('detailInstall').textContent = JSON.stringify(ir, null, 2);
+    }catch(e){
+      alert('Erro ao abrir perfil: ' + String(e));
+      console.error(e);
+    }
   }
 
   async function confirmarExcluirPerfil(profileId, profileName){
-    if(!confirm(tr('profiles_confirm_delete').replace('{nome}', profileName))) return;
-    const result = await callApi('delete_creator_profile', profileId);
-    if(result){
-      state.selectedProfileId = null;
-      document.getElementById('profilesList').style.display = 'block';
-      document.getElementById('profilesDetail').style.display = 'none';
-      await loadCreatorProfiles();
-      await loadCreatorProfileStats();
+    try{
+      if(!confirm(tr('profiles_confirm_delete').replace('{nome}', profileName))) return;
+      const result = await callApi('delete_creator_profile', profileId);
+      if(result){
+        state.selectedProfileId = null;
+        document.getElementById('profilesList').style.display = 'block';
+        document.getElementById('profilesDetail').style.display = 'none';
+        await loadCreatorProfiles();
+        await loadCreatorProfileStats();
+      }
+    }catch(e){
+      alert('Erro ao excluir perfil: ' + String(e));
+      console.error(e);
     }
   }
 
   async function excluirPerfilAtual(){
-    if(!state.selectedProfileId) return;
-    const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
-    const nome = p ? p.profile_name : state.selectedProfileId;
-    await confirmarExcluirPerfil(state.selectedProfileId, nome);
+    try{
+      if(!state.selectedProfileId) return;
+      const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
+      const nome = p ? p.profile_name : state.selectedProfileId;
+      await confirmarExcluirPerfil(state.selectedProfileId, nome);
+    }catch(e){
+      alert('Erro ao excluir perfil atual: ' + String(e));
+      console.error(e);
+    }
   }
 
   async function renomearPerfil(profileId, currentName){
-    const novoNome = prompt(tr('profiles_rename') + ':\nNome atual: ' + currentName, currentName);
-    if(!novoNome || novoNome.trim() === currentName) return;
-    const result = await callApi('rename_creator_profile', profileId, novoNome.trim());
-    if(result){
-      await loadCreatorProfiles();
-      await loadCreatorProfileStats();
-      if(state.selectedProfileId === profileId){
-        selectProfile(profileId);
+    try{
+      const novoNome = prompt(tr('profiles_rename') + ':\nNome atual: ' + currentName, currentName);
+      if(!novoNome || novoNome.trim() === currentName) return;
+      const result = await callApi('rename_creator_profile', profileId, novoNome.trim());
+      if(result){
+        await loadCreatorProfiles();
+        await loadCreatorProfileStats();
+        if(state.selectedProfileId === profileId){
+          selectProfile(profileId);
+        }
       }
+    }catch(e){
+      alert('Erro ao renomear perfil: ' + String(e));
+      console.error(e);
     }
   }
 
