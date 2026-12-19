@@ -19,5 +19,6 @@
     "groq_api": {
         "api_key_stored": true
     },
-    "local_ai_enabled": true
+    "local_ai_enabled": true,
+    "local_model_path": "D:\\9Router\\testeIA"
 }
