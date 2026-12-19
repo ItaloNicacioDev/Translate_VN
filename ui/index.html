@@ -1244,6 +1244,40 @@
     return true;
   };
 
+  // ============================================================
+  // NAVEGACAO - definida no INICIO para garantir disponibilidade
+  // mesmo que haja erro de sintaxe em qualquer parte posterior
+  // do script.
+  // ============================================================
+  window.nav = function nav(id){
+    alert('NAV EXECUTADO: ' + id);
+    try{
+      var screens = document.querySelectorAll('.screen');
+      for(var i=0; i<screens.length; i++){
+        screens[i].classList.remove('active');
+      }
+      var el = document.getElementById('screen-'+id);
+      if(el){
+        el.classList.add('active');
+      }
+      if(id==='abrir' && typeof renderRecentes === 'function') renderRecentes();
+      if(id==='listar' && typeof renderProjects === 'function') renderProjects();
+      if(id==='idiomas' && typeof renderLangs === 'function') renderLangs();
+      if(id==='providers' && typeof loadAndRenderProviders === 'function'){
+        loadAndRenderProviders();
+        loadAndRenderEngines();
+      }
+      if(id==='ai-local' && typeof loadAILocalConfig === 'function') loadAILocalConfig();
+      if(id==='model-browser' && typeof loadHuggingFaceModels === 'function') loadHuggingFaceModels();
+      if(id==='groq-config' && typeof loadGroqConfig === 'function') loadGroqConfig();
+      if(id==='profiles' && typeof loadCreatorProfiles === 'function') loadCreatorProfiles();
+      window.scrollTo({top:0,behavior:'smooth'});
+    }catch(e){
+      alert('Erro ao navegar: ' + String(e));
+      console.error(e);
+    }
+  };
+
   // ===========================================================
   // Estado da UI. Diferente da versao de protótipo, agora
   // NADA aqui e' inventado -- tudo vem de pywebview.api, que e'
@@ -1853,43 +1887,6 @@
       setTimeout(()=>status.classList.remove('show'), 3000);
     }
   }
-
-  window.nav = function nav(id){
-    try{
-      var screens = document.querySelectorAll('.screen');
-      for(var i=0; i<screens.length; i++){
-        screens[i].classList.remove('active');
-      }
-      var el = document.getElementById('screen-'+id);
-      if(el){
-        el.classList.add('active');
-      }
-      if(id==='abrir' && typeof renderRecentes === 'function') renderRecentes();
-      if(id==='listar' && typeof renderProjects === 'function') renderProjects();
-      if(id==='idiomas' && typeof renderLangs === 'function') renderLangs();
-      if(id==='profiles' && typeof loadCreatorProfiles === 'function') loadCreatorProfiles();
-      window.scrollTo({top:0,behavior:'smooth'});
-    }catch(e){
-      alert('Erro ao navegar: ' + String(e));
-      console.error(e);
-    }
-    if(id==='abrir') renderRecentes();
-    if(id==='listar') renderProjects();
-    if(id==='idiomas') renderLangs();
-    if(id==='providers'){
-      loadAndRenderProviders();
-      loadAndRenderEngines();
-    }
-    if(id==='ai-local'){
-      loadAILocalConfig();
-    }
-    if(id==='model-browser'){
-      loadHuggingFaceModels();
-    }
-    if(id==='groq-config'){
-      loadGroqConfig();
-    }
-  };
 
   async function sairApp(){
     alert(tr('alert_goodbye'));
