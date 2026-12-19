@@ -36,9 +36,9 @@ from core.logger import Logger
 # Força CPU por padrão; o usuário pode optar por CUDA via config.
 DEFAULT_DEVICE = "cpu"
 DEFAULT_COMPUTE_TYPE = "int8"
-DEFAULT_BATCH_SIZE = 16
-MIN_BATCH_SIZE = 16
-MAX_BATCH_SIZE = 32
+DEFAULT_BATCH_SIZE = 32
+MIN_BATCH_SIZE = 32
+MAX_BATCH_SIZE = 64
 
 # Os parâmetros exigidos pelo harness de progresso da GUI
 # (MAX_RETRY_ROUNDS, MAX_WORKERS, BATCH_SIZE, etc.) são atributos
@@ -84,7 +84,7 @@ class LocalAIEngine(TranslationEngine):
     supports_batched_translation = True
     MAX_WORKERS = 1
     REQUEST_DELAY_SECONDS = 0.0
-    BATCH_SIZE = 16
+    BATCH_SIZE = 32
     BATCH_PAUSE_SECONDS = 0.0
     config_fields = [
         "model_id",
@@ -411,7 +411,7 @@ class LocalAIEngine(TranslationEngine):
             tokens = [self._m2m_lang_token(source)] + pieces + ["</s>"]
             result = self._model.translate_batch(
                 [tokens],
-                batch_type="tokens",
+                batch_type="examples",
                 max_batch_size=self._batch_size,
                 target_prefix=[[self._m2m_lang_token(target)]],
             )[0]
@@ -484,7 +484,7 @@ class LocalAIEngine(TranslationEngine):
                 batch_results = (
                     self._model.translate_batch(
                         token_batch,
-                        batch_type="tokens",
+                        batch_type="examples",
                         max_batch_size=self._batch_size,
                         target_prefix=[
                             [self._m2m_lang_token(target)] for _ in token_batch
