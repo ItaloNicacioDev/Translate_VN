@@ -1241,7 +1241,6 @@
 <script>
   window.onerror = function(msg, url, line, col, error){
     console.error('ERRO JS:', msg, 'em', url, ':', line, ':', col);
-    alert('Erro de JavaScript: ' + msg + ' (linha ' + line + ')');
     return true;
   };
 
@@ -1855,9 +1854,25 @@
     }
   }
 
-  function nav(id){
-    document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
-    document.getElementById('screen-'+id).classList.add('active');
+  window.nav = function nav(id){
+    try{
+      var screens = document.querySelectorAll('.screen');
+      for(var i=0; i<screens.length; i++){
+        screens[i].classList.remove('active');
+      }
+      var el = document.getElementById('screen-'+id);
+      if(el){
+        el.classList.add('active');
+      }
+      if(id==='abrir' && typeof renderRecentes === 'function') renderRecentes();
+      if(id==='listar' && typeof renderProjects === 'function') renderProjects();
+      if(id==='idiomas' && typeof renderLangs === 'function') renderLangs();
+      if(id==='profiles' && typeof loadCreatorProfiles === 'function') loadCreatorProfiles();
+      window.scrollTo({top:0,behavior:'smooth'});
+    }catch(e){
+      alert('Erro ao navegar: ' + String(e));
+      console.error(e);
+    }
     if(id==='abrir') renderRecentes();
     if(id==='listar') renderProjects();
     if(id==='idiomas') renderLangs();
@@ -1869,18 +1884,12 @@
       loadAILocalConfig();
     }
     if(id==='model-browser'){
-      // Carregar o site oficial do Hugging Face dentro da janela
       loadHuggingFaceModels();
     }
     if(id==='groq-config'){
       loadGroqConfig();
     }
-    if(id==='profiles'){
-      alert('DEBUG: nav profiles chamado');
-      loadCreatorProfiles();
-    }
-    window.scrollTo({top:0,behavior:'smooth'});
-  }
+  };
 
   async function sairApp(){
     alert(tr('alert_goodbye'));
