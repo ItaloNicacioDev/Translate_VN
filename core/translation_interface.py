@@ -41,6 +41,19 @@ class TranslationEngine(ABC):
     # Campos extras de configuração que o motor aceita (ex: ["api_key", "base_url"])
     config_fields: List[str] = []
 
+    # -------------------------------------------------
+    # Parâmetros usados pelo harness de progresso da GUI
+    # (_translate_with_progress em gui_api.py). Precisam ser
+    # atributos de classe para que todos os motores possam ser
+    # usados de forma intercambiável pelo mesmo harness.
+    # -------------------------------------------------
+    MAX_RETRY_ROUNDS: int = 1
+    RETRY_BACKOFF_SECONDS: List[float] = [2, 5, 15, 30]
+    MAX_WORKERS: int = 2
+    REQUEST_DELAY_SECONDS: float = 0.05
+    BATCH_SIZE: int = 8
+    BATCH_PAUSE_SECONDS: float = 0
+
     @abstractmethod
     def set_source_language(self, language: str) -> None:
         """Define o idioma de origem."""
