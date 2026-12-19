@@ -191,6 +191,14 @@ class Api:
             "groq": self.groq_api,
         }
 
+        # Guarda o projeto (com id resolvido) atualmente aberto na
+        # tela de projeto, igual ao "project" que o main.py (CLI)
+        # ia passando de metodo em metodo.
+        # Precisa existir ANTES de _apply_saved_translation_engine(),
+        # que consulta os idiomas do projeto ao aplicar a configuracao
+        # salva do engine ativo.
+        self._current_project = None
+
         # Engine ativo (determinado pela config salvada)
         config = self.project_manager.config
         self._active_engine_id = config.get("translation_engine", None)
@@ -226,13 +234,6 @@ class Api:
         # ===================================================
         self.updater = Updater()
         self._update_info = None
-
-        # Guarda o projeto...
-
-        # Guarda o projeto (com id resolvido) atualmente aberto na
-        # tela de projeto, igual ao "project" que o main.py (CLI)
-        # ia passando de metodo em metodo.
-        self._current_project = None
 
         # Serializa as chamadas RAPIDAS vindas do JS (CRUD de
         # projetos/idiomas/dialogos): como o pywebview pode despachar
