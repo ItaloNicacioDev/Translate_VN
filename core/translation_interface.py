@@ -53,6 +53,10 @@ class TranslationEngine(ABC):
     REQUEST_DELAY_SECONDS: float = 0.05
     BATCH_SIZE: int = 8
     BATCH_PAUSE_SECONDS: float = 0
+    # True quando o motor implementa translate_list() com inferência em lote
+    # (ex.: CTranslate2). Nesse caso o harness da GUI usa lotes em vez de
+    # uma thread por linha.
+    supports_batched_translation: bool = False
 
     @abstractmethod
     def set_source_language(self, language: str) -> None:
