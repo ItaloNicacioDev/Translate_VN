@@ -1425,6 +1425,16 @@ class AIModelManager:
                 "source_integrity_verified", source_integrity_verified
             )
 
+            # Garante que o diretório de origem tenha o arquivo SentencePiece
+            # ANTES de chamar o conversor. O ct2-transformers-converter carrega
+            # o tokenizer do diretório de origem e falha com
+            # RuntimeError: NOT_FOUND: "None" quando o arquivo .model está ausente.
+            if not (
+                list(Path(temp_dl_dir).glob("*.model"))
+                + list(Path(temp_dl_dir).glob("**/*.model"))
+            ):
+                self.ensure_tokenizer_files(entry.repo_id, temp_dl_dir)
+
             # 2. Conversão PyTorch → CTranslate2 INT8 (em diretório temporário)
             conv_result = self.convert_to_ct2(
                 model_id,
@@ -2035,6 +2045,14 @@ class AIModelManager:
             source_integrity_verified = dl_result.get(
                 "source_integrity_verified", source_integrity_verified
             )
+
+            # Garante que o diretório de origem tenha o arquivo SentencePiece
+            # ANTES de chamar o conversor (mesmo motivo acima).
+            if not (
+                list(Path(temp_dl_dir).glob("*.model"))
+                + list(Path(temp_dl_dir).glob("**/*.model"))
+            ):
+                self.ensure_tokenizer_files(repo_id, temp_dl_dir)
 
             # 2. Conversão PyTorch → CTranslate2 INT8
             conv_result = self.convert_to_ct2(
