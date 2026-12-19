@@ -41,6 +41,9 @@ class ConfigManager:
         "local_ai_enabled": False,
         # Caminho da pasta onde o modelo está instalado (escolhido pelo usuário)
         "local_model_path": "",
+        # Pasta de cache de tradução (arquivos temporários, memória, etc.)
+        # escolhida pelo usuário para não poluir o disco C:\. Vazia = padrão do app.
+        "translation_cache_folder": "",
         # Configurações do motor por API - Groq (IA online)
         "groq_api": {
             "model": "",
