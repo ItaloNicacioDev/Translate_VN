@@ -1239,6 +1239,12 @@
 </div>
 
 <script>
+  window.onerror = function(msg, url, line, col, error){
+    console.error('ERRO JS:', msg, 'em', url, ':', line, ':', col);
+    alert('Erro de JavaScript: ' + msg + ' (linha ' + line + ')');
+    return true;
+  };
+
   // ===========================================================
   // Estado da UI. Diferente da versao de protótipo, agora
   // NADA aqui e' inventado -- tudo vem de pywebview.api, que e'
@@ -1900,166 +1906,199 @@
   }
 
   // ---------- NOVO / ABRIR / LISTAR ----------
-  async function criarProjeto(){
-    const nome = document.getElementById('novoNome').value.trim();
-    const pasta = document.getElementById('novoPasta').value.trim();
-    if(!nome || !pasta){
-      alert(tr('alert_missing_fields'));
-      return;
+  window.criarProjeto = async function(){
+    try{
+      const nome = document.getElementById('novoNome').value.trim();
+      const pasta = document.getElementById('novoPasta').value.trim();
+      if(!nome || !pasta){
+        alert(tr('alert_missing_fields'));
+        return;
+      }
+      const project = await callApi('new_project', nome, pasta);
+      if(!project) return;
+      await window.loadProjects();
+      window.abrirExistente(nome);
+    }catch(e){
+      alert('Erro ao criar projeto: ' + String(e));
+      console.error(e);
     }
-    const project = await callApi('new_project', nome, pasta);
-    if(!project) return;
-    await loadProjects();
-    abrirExistente(nome);
-  }
+  };
 
-  async function excluirProjeto(nome){
+  window.excluirProjeto = async function(nome){
     try{
       if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
       await callApi('delete_project', nome);
-      await loadProjects();
-      renderProjects();
+      await window.loadProjects();
+      window.renderProjects();
     }catch(e){
       alert('Erro ao excluir projeto: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
   // ---------- BIBLIOTECA DE PERFIS DE CRIADORES ----------
   state.selectedProfileId = null;
 
-  async function loadCreatorProfiles(){
+  window.loadCreatorProfiles = async function(){
     try{
+      console.log('[DEBUG] loadCreatorProfiles chamado');
       const result = await callApi('list_creator_profiles');
+      console.log('[DEBUG] list_creator_profiles resultado:', result);
       if(result) state.creatorProfiles = result;
-      renderCreatorProfiles();
-      loadCreatorProfileStats();
+      window.renderCreatorProfiles();
+      window.loadCreatorProfileStats();
     }catch(e){
       alert('Erro ao carregar perfis: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  async function loadCreatorProfileStats(){
+  window.loadCreatorProfileStats = async function(){
     try{
       const result = await callApi('creator_profile_stats');
       if(result){
-        document.getElementById('profilesStatTotalVal').textContent = result.total_profiles || 0;
-        document.getElementById('profilesStatRecognizedVal').textContent = result.total_games_recognized || 0;
+        const el1 = document.getElementById('profilesStatTotalVal');
+        const el2 = document.getElementById('profilesStatRecognizedVal');
+        if(el1) el1.textContent = result.total_profiles || 0;
+        if(el2) el2.textContent = result.total_games_recognized || 0;
       }
     }catch(e){
       alert('Erro ao carregar estatísticas: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  function renderCreatorProfiles(){
-    const wrap = document.getElementById('profilesList');
-    const lista = state.creatorProfiles || [];
-    if(!lista.length){
-      wrap.innerHTML = `<p class="plugin-empty">${tr('profiles_empty')}</p>`;
-      return;
-    }
-    wrap.innerHTML = lista.map(p => `
-      <div class="list-row" style="cursor:pointer;" onclick="selectProfile('${p.profile_id}')">
-        <div class="meta">
-          <strong>${escapeHtml(p.profile_name)}</strong>
-          <span>${p.engine} · ${tr('profiles_games')}: ${p.games_recognized || 0}</span>
-        </div>
-        <div style="display:flex;gap:6px;">
-          <button class="btn ghost" onclick="event.stopPropagation(); renomearPerfil('${p.profile_id}', '${escapeHtml(p.profile_name)}')">${tr('profiles_rename')}</button>
-          <button class="btn danger" onclick="event.stopPropagation(); confirmarExcluirPerfil('${p.profile_id}', '${escapeHtml(p.profile_name)}')">${tr('profiles_delete')}</button>
-        </div>
-      </div>`).join('');
-  }
-
-  async function selectProfile(profileId){
+  window.renderCreatorProfiles = function(){
     try{
+      const wrap = document.getElementById('profilesList');
+      if(!wrap){ console.error('profilesList não encontrado'); return; }
+      const lista = state.creatorProfiles || [];
+      if(!lista.length){
+        wrap.innerHTML = `<p class="plugin-empty">${tr('profiles_empty')}</p>`;
+        return;
+      }
+      wrap.innerHTML = lista.map(p => `
+        <div class="list-row" style="cursor:pointer;" onclick="window.selectProfile('${p.profile_id}')">
+          <div class="meta">
+            <strong>${window.escapeHtml(p.profile_name)}</strong>
+            <span>${p.engine} · ${tr('profiles_games')}: ${p.games_recognized || 0}</span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn ghost" onclick="event.stopPropagation(); window.renomearPerfil('${p.profile_id}', '${window.escapeHtml(p.profile_name)}')">${tr('profiles_rename')}</button>
+            <button class="btn danger" onclick="event.stopPropagation(); window.confirmarExcluirPerfil('${p.profile_id}', '${window.escapeHtml(p.profile_name)}')">${tr('profiles_delete')}</button>
+          </div>
+        </div>`).join('');
+    }catch(e){
+      alert('Erro ao renderizar perfis: ' + String(e));
+      console.error(e);
+    }
+  };
+
+  window.selectProfile = async function(profileId){
+    try{
+      console.log('[DEBUG] selectProfile:', profileId);
       state.selectedProfileId = profileId;
       const result = await callApi('get_creator_profile', profileId);
+      console.log('[DEBUG] get_creator_profile resultado:', result);
       if(!result) return;
       const p = result;
 
-      document.getElementById('profilesList').style.display = 'none';
+      const listEl = document.getElementById('profilesList');
+      if(listEl) listEl.style.display = 'none';
       const detail = document.getElementById('profilesDetail');
-      detail.style.display = 'block';
+      if(detail) detail.style.display = 'block';
 
-      document.getElementById('detailProfileName').textContent = p.profile_name || '';
-      document.getElementById('detailProfileId').textContent = p.profile_id || '';
-      document.getElementById('detailCreatedAt').textContent = p.metadata?.created_at || '—';
-      document.getElementById('detailLastUsed').textContent = p.metadata?.last_used || '—';
-      document.getElementById('detailGamesRecognized').textContent = p.metadata?.games_recognized || 0;
+      const elName = document.getElementById('detailProfileName');
+      const elId = document.getElementById('detailProfileId');
+      const elCreated = document.getElementById('detailCreatedAt');
+      const elLast = document.getElementById('detailLastUsed');
+      const elGames = document.getElementById('detailGamesRecognized');
+      if(elName) elName.textContent = p.profile_name || '';
+      if(elId) elId.textContent = p.profile_id || '';
+      if(elCreated) elCreated.textContent = p.metadata?.created_at || '—';
+      if(elLast) elLast.textContent = p.metadata?.last_used || '—';
+      if(elGames) elGames.textContent = p.metadata?.games_recognized || 0;
 
       const fp = p.creator_fingerprint || {};
-      document.getElementById('detailFingerprint').textContent = JSON.stringify(fp, null, 2);
+      const elFp = document.getElementById('detailFingerprint');
+      if(elFp) elFp.textContent = JSON.stringify(fp, null, 2);
       const ts = p.translation_structure || {};
-      document.getElementById('detailTranslation').textContent = JSON.stringify(ts, null, 2);
+      const elTs = document.getElementById('detailTranslation');
+      if(elTs) elTs.textContent = JSON.stringify(ts, null, 2);
       const ir = p.installation_rules || {};
-      document.getElementById('detailInstall').textContent = JSON.stringify(ir, null, 2);
+      const elIr = document.getElementById('detailInstall');
+      if(elIr) elIr.textContent = JSON.stringify(ir, null, 2);
     }catch(e){
       alert('Erro ao abrir perfil: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  async function confirmarExcluirPerfil(profileId, profileName){
+  window.confirmarExcluirPerfil = async function(profileId, profileName){
     try{
       if(!confirm(tr('profiles_confirm_delete').replace('{nome}', profileName))) return;
       const result = await callApi('delete_creator_profile', profileId);
       if(result){
         state.selectedProfileId = null;
-        document.getElementById('profilesList').style.display = 'block';
-        document.getElementById('profilesDetail').style.display = 'none';
-        await loadCreatorProfiles();
-        await loadCreatorProfileStats();
+        const listEl = document.getElementById('profilesList');
+        if(listEl) listEl.style.display = 'block';
+        const detail = document.getElementById('profilesDetail');
+        if(detail) detail.style.display = 'none';
+        await window.loadCreatorProfiles();
+        await window.loadCreatorProfileStats();
       }
     }catch(e){
       alert('Erro ao excluir perfil: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  async function excluirPerfilAtual(){
+  window.excluirPerfilAtual = async function(){
     try{
       if(!state.selectedProfileId) return;
       const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
       const nome = p ? p.profile_name : state.selectedProfileId;
-      await confirmarExcluirPerfil(state.selectedProfileId, nome);
+      await window.confirmarExcluirPerfil(state.selectedProfileId, nome);
     }catch(e){
       alert('Erro ao excluir perfil atual: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  async function renomearPerfil(profileId, currentName){
+  window.renomearPerfil = async function(profileId, currentName){
     try{
       const novoNome = prompt(tr('profiles_rename') + ':\nNome atual: ' + currentName, currentName);
       if(!novoNome || novoNome.trim() === currentName) return;
       const result = await callApi('rename_creator_profile', profileId, novoNome.trim());
       if(result){
-        await loadCreatorProfiles();
-        await loadCreatorProfileStats();
+        await window.loadCreatorProfiles();
+        await window.loadCreatorProfileStats();
         if(state.selectedProfileId === profileId){
-          selectProfile(profileId);
+          window.selectProfile(profileId);
         }
       }
     }catch(e){
       alert('Erro ao renomear perfil: ' + String(e));
       console.error(e);
     }
-  }
+  };
 
-  async function editarPerfilNome(){
-    if(!state.selectedProfileId) return;
-    const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
-    if(!p) return;
-    await renomearPerfil(state.selectedProfileId, p.profile_name);
-  }
+  window.editarPerfilNome = async function(){
+    try{
+      if(!state.selectedProfileId) return;
+      const p = (state.creatorProfiles || []).find(x => x.profile_id === state.selectedProfileId);
+      if(!p) return;
+      await window.renomearPerfil(state.selectedProfileId, p.profile_name);
+    }catch(e){
+      alert('Erro ao editar nome do perfil: ' + String(e));
+      console.error(e);
+    }
+  };
 
-  function escapeHtml(text){
+  window.escapeHtml = function(text){
     if(!text) return '';
     return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
+  };
 
   async function loadProjects(){
     const list = await callApi('list_projects');
