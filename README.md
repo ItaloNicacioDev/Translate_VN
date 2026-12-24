@@ -45,7 +45,7 @@ Translate VN é um estúdio de tradução de Visual Novels Ren'Py que usa **inte
 
 ### Como usar (GUI)
 
-1. Execute o `TranslateVN-GUI.exe` (ou `python gui_main.py`).
+1. Execute o `TranslateVN-GUI.exe`.
 2. Na tela inicial, crie um projeto (**Novo projeto**) informando o nome e a pasta do jogo Ren'Py.
 3. Abra o projeto criado e siga as ações na barra lateral **na ordem**:
    - **Detectar jogo** — identifica a versão do Ren'Py e lista os arquivos encontrados
@@ -77,11 +77,6 @@ O TranslateVN 2.0 suporta três motores, intercambiáveis via interface gráfica
 - **Configuração:** API Key, URL base, modelo e instruções customizadas
 - **Segurança:** as API Keys são armazenadas no Windows Credential Manager (DPAPI) ou `keyring` — nunca em texto puro
 - **Resiliência:** tratamento de erros 401, 429 (retry) e 5xx (retry)
-
-#### 3. Google Tradutor (mantido)
-- Gratuito, sem chave de API
-- Requer conexão com a internet
-- Fallback automático para MyMemory em caso de bloqueio
 
 ---
 
