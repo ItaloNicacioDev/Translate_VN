@@ -12,7 +12,7 @@ from pathlib import Path
 # Configuração
 GITHUB_OWNER = "ItaloNicacioDev"
 GITHUB_REPO = "Translate_VN"
-RELEASE_TAG = "v1.4.4"
+RELEASE_TAG = "v2.0.0 - BETA"  # Atualize para a versão desejada
 INSTALLER_PATH = Path(__file__).parent / "Output" / "TranslateVN-Setup.exe"
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
