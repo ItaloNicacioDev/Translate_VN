@@ -17,7 +17,7 @@ Responsabilidades:
 
 Todos os caminhos são relativos ao diretório de dados configurável
 do Translate_VN, respeitando a pasta de cache de tradução quando
-definida pelo usuário (qualquer disco, ex: D:\), para não poluir C:\.
+definida pelo usuário (qualquer disco, ex: D:), para não poluir C:.
 """
 
 from __future__ import annotations

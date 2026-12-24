@@ -87,7 +87,7 @@ def main():
             str(VENV_PY),
             "-c",
             "import PyInstaller.__main__ as m; m.run(["
-            "--clean'", "'--onedir', '--windowed', '--name', 'TranslateVN-GUI', "
+            "'--clean', '-y', '--onedir', '--windowed', '--name', 'TranslateVN-GUI', "
             "'--icon', 'app_icon.ico', "
             "'--add-binary', 'unrpyc_master.exe;tools/unrpyc_master', "
             "'--add-data', 'ui;ui', "
