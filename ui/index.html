@@ -559,7 +559,7 @@
           <input class="field-input" id="novoPasta" placeholder="C:\Jogos\BuscaLlamas" readonly>
           <button class="browse" onclick="escolherPasta('novoPasta')" data-i18n="browse_btn">Procurar</button>
         </div>
-        <p class="field-hint" data-i18n="novo_hint">O motor Ren'Py é detectado automaticamente ao criar o projeto.</p>
+        <p class="field-hint" data-i18n="novo_hint">Selecione a pasta do jogo (a que contém a pasta 'game') ou a própria pasta 'game'. O motor Ren'Py é detectado automaticamente ao criar o projeto.</p>
       </div>
       <div class="cta-row">
         <button class="btn primary" onclick="criarProjeto()" data-i18n="create_btn">Criar projeto</button>
@@ -1324,7 +1324,7 @@
       nav_new:'Novo projeto', nav_open:'Abrir projeto', nav_list:'Listar projetos', nav_langs:'Idiomas',
       nav_plugins:'Plugins', nav_config:'Configurações', nav_exit:'SAIR', nav_about:'Sobre',
       novo_title:'Novo projeto', novo_name_label:'Nome do projeto', novo_folder_label:'Pasta do jogo',
-      browse_btn:'Procurar', novo_hint:"O motor Ren'Py é detectado automaticamente ao criar o projeto.",
+      browse_btn:'Procurar', novo_hint:"Selecione a pasta do jogo (a que contém a pasta 'game') ou a própria pasta 'game'. O motor Ren'Py é detectado automaticamente ao criar o projeto.",
       create_btn:'Criar projeto', cancel_btn:'Cancelar',
       abrir_title:'Abrir projeto', search_label:'Buscar por nome', abrir_hint:'Lista todos os projetos salvos em',
       listar_title:'Projetos',
@@ -1392,7 +1392,7 @@
       nav_new:'New project', nav_open:'Open project', nav_list:'List projects', nav_langs:'Languages',
       nav_plugins:'Plugins', nav_config:'Settings', nav_exit:'EXIT', nav_about:'About',
       novo_title:'New project', novo_name_label:'Project name', novo_folder_label:'Game folder',
-      browse_btn:'Browse', novo_hint:"The Ren'Py engine is detected automatically when you create the project.",
+      browse_btn:'Browse', novo_hint:"Select the game folder (the one containing the 'game' folder) or the 'game' folder itself. The Ren'Py engine is detected automatically when you create the project.",
       create_btn:'Create project', cancel_btn:'Cancel',
       abrir_title:'Open project', search_label:'Search by name', abrir_hint:'Lists every project saved under',
       listar_title:'Projects',
@@ -1924,9 +1924,17 @@
       renderCatalogModels(state.localCatalogModels);
       if(c.installed){
         var info = '<strong style="color:var(--text-primary);">' + escapeHtml(c.model_name || 'Modelo local') + '</strong>';
-        if(c.model_id) info += ' <span class="badge ok">' + escapeHtml(c.model_id) + '</span>';
+        var activeEntry = localActiveModelEntry();
+        if(activeEntry && activeEntry.source === 'manual'){
+          info += ' <span class="badge wip">Pasta manual</span>';
+        } else if(activeEntry && activeEntry.has_repo) {
+          info += ' <span class="badge ok">Atualizável</span>';
+        }
         if(state.localActivePath){
           info += '<div style="margin-top:4px;font-family:\'JetBrains Mono\',monospace;font-size:11px;word-break:break-all;">' + escapeHtml(state.localActivePath) + '</div>';
+        }
+        if(activeEntry && activeEntry.source === 'manual'){
+          info += '<div style="margin-top:4px;opacity:.8;">Pasta manual sem repositório vinculado: não é possível atualizar automaticamente por aqui. Para atualizar, baixe um modelo do catálogo.</div>';
         }
         $('aiLocalModelInfo').innerHTML = info;
       } else {
@@ -2023,14 +2031,41 @@
     }).join('');
   }
   function tr_ai(k){ return state.uiLang==='pt' ? 'Nenhum modelo instalado.' : 'No model installed.'; }
+  function localActiveModelEntry(){
+    var list = state.localInstalledModels || [];
+    for(var i=0;i<list.length;i++){ if(list[i] && list[i].is_active) return list[i]; }
+    var norm = function(p){ return String(p || '').trim().toLowerCase().replace(/[\\/]+$/,''); };
+    var path = norm(state.localActivePath);
+    var id = String(state.localActiveModelId || '').trim().toLowerCase();
+    for(var j=0;j<list.length;j++){
+      var m = list[j];
+      if(!m) continue;
+      if(path && norm(m.path) && norm(m.path) === path) return m;
+      if(id && m.model_id && String(m.model_id).toLowerCase() === id) return m;
+    }
+    return null;
+  }
+  function updateLocalModelButtonState(){
+    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
+    var entry = localActiveModelEntry();
+    var busy = !!state.localModelBusy;
+    var canUpdate = state.localAIInstalled && entry && entry.has_repo;
+    if(upd){
+      upd.disabled = busy || !canUpdate;
+      upd.title = !state.localAIInstalled
+        ? 'Nenhum modelo ativo para atualizar.'
+        : (canUpdate
+          ? 'Baixar a revisão mais recente do repositório.'
+          : 'Este modelo está em uma pasta manual sem repositório do Hugging Face vinculado. Para atualizar, baixe um modelo do catálogo.');
+    }
+    if(rem) rem.disabled = busy || !state.localAIInstalled;
+  }
   function paintLocalAI(){
     $('aiLocalEnabledSwitch').classList.toggle('active', state.localAIEnabled);
     $('aiLocalEngineStatus').textContent = state.localAIEnabled
       ? ('IA Local: habilitada.' + (state.localAIInstalled ? '' : ' Nenhum modelo instalado.'))
       : 'IA Local: desabilitada.';
-    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
-    if(upd) upd.disabled = state.localModelBusy || !state.localAIInstalled;
-    if(rem) rem.disabled = state.localModelBusy || !state.localAIInstalled;
+    updateLocalModelButtonState();
   }
   async function toggleLocalAIEnabled(){
     var target = !state.localAIEnabled;
@@ -2099,9 +2134,7 @@
   }
   function setLocalModelBusy(busy, label){
     state.localModelBusy = !!busy;
-    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
-    if(upd) upd.disabled = !!busy || !state.localAIInstalled;
-    if(rem) rem.disabled = !!busy || !state.localAIInstalled;
+    updateLocalModelButtonState();
     var searchBtn = $('btnSearchLocalModels');
     if(searchBtn) searchBtn.disabled = !!busy;
     if(busy && label) $('aiLocalDownloadStatus').textContent = label;
@@ -2148,12 +2181,26 @@
     if(state.localModelBusy) return;
     modelId = modelId || '';
     path = path || '';
+    var entry = null;
     if(!modelId && !path){
-      path = state.localActivePath || $('aiLocalModelPathInput').value.trim();
-      modelId = state.localActiveModelId || '';
+      entry = localActiveModelEntry();
+      path = (entry && entry.path) || state.localActivePath || $('aiLocalModelPathInput').value.trim();
+      modelId = (entry && entry.model_id) || state.localActiveModelId || '';
+    } else {
+      var list = state.localInstalledModels || [];
+      var norm = function(p){ return String(p || '').trim().toLowerCase().replace(/[\\/]+$/,''); };
+      for(var i=0;i<list.length;i++){
+        var m = list[i];
+        if(!m) continue;
+        if((path && norm(m.path) === norm(path)) || (modelId && m.model_id === modelId)){ entry = m; break; }
+      }
     }
     if(!path && !modelId){
       showBanner('aiLocalActionBanner', 'Nenhum modelo ativo para atualizar.', true);
+      return;
+    }
+    if(entry && !entry.has_repo){
+      showBanner('aiLocalActionBanner', 'Este modelo está em uma pasta manual e não está vinculado a um repositório do Hugging Face, portanto não pode ser atualizado automaticamente. Para atualizar, baixe um modelo do catálogo.', true);
       return;
     }
     if(!confirm('Atualizar o modelo? O download da revisão mais recente pode demorar e o modelo ficará indisponível durante a atualização.')) return;
