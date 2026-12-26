@@ -601,6 +601,131 @@ class AIModelManager:
             return True
         return any(fnmatch.fnmatch(filename, p) for p in patterns)
 
+    @staticmethod
+    def _emit_status(status_callback, message: str) -> None:
+        """Chama o callback opcional de estágio (progresso textual) sem falhar."""
+        if not status_callback:
+            return
+        try:
+            status_callback(message)
+        except Exception:
+            pass
+
+    def _incompatibility_message(
+        self,
+        repo_id: str,
+        all_files: List[str],
+        patterns: Optional[List[str]] = None,
+    ) -> str:
+        """Mensagem clara quando o repositório não tem arquivos conversíveis."""
+        lower_files = [str(f).lower() for f in (all_files or [])]
+        gguf_files = [f for f in lower_files if f.endswith(".gguf")]
+        has_convertible = any(
+            self._matches_patterns(f, patterns or self.DEFAULT_ALLOW_PATTERNS)
+            for f in (all_files or [])
+        )
+        has_pytorch_bin = any(
+            f.endswith("pytorch_model.bin") or f.startswith("pytorch_model-")
+            for f in lower_files
+        )
+        has_safetensors = any(f.endswith(".safetensors") for f in lower_files)
+
+        if gguf_files and not has_convertible:
+            return (
+                f"O repositório '{repo_id}' contém arquivos GGUF (formato do "
+                "llama.cpp), que não podem ser convertidos para o motor local "
+                "CTranslate2. Escolha um modelo PyTorch da família M2M100/NLLB/"
+                "Marian — por exemplo facebook/m2m100_418M — ou baixe um dos "
+                "modelos do catálogo."
+            )
+        if has_safetensors and not has_pytorch_bin:
+            return (
+                f"O repositório '{repo_id}' usa apenas arquivos .safetensors, "
+                "formato que o conversor local ainda não suporta. Escolha um "
+                "modelo com pytorch_model.bin (ex.: facebook/m2m100_418M)."
+            )
+        if not all_files:
+            return (
+                f"O repositório '{repo_id}' está vazio ou não pôde ser lido "
+                "no Hugging Face."
+            )
+        return (
+            f"Nenhum arquivo compatível foi encontrado no repositório "
+            f"'{repo_id}' (esperado: pytorch_model.bin, config.json e "
+            "arquivos de tokenizer). Escolha um modelo de tradução PyTorch, "
+            "como facebook/m2m100_418M, ou um modelo do catálogo."
+        )
+
+    def _preflight_custom_repo(
+        self,
+        repo_id: str,
+        revision: Optional[str] = None,
+        allow_patterns: Optional[List[str]] = None,
+        status_callback=None,
+    ) -> Dict:
+        """Verifica, antes de baixar, se o repositório tem arquivos conversíveis."""
+        try:
+            import requests
+        except Exception:
+            return {
+                "ok": False,
+                "error": "requests não instalado. Não é possível baixar modelos.",
+            }
+
+        self._emit_status(
+            status_callback, "Analisando arquivos do repositório no Hugging Face..."
+        )
+        try:
+            resp = requests.get(
+                f"https://huggingface.co/api/models/{repo_id}",
+                params={"revision": revision or "main"},
+                timeout=30,
+            )
+            if resp.status_code == 404:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"Repositório '{repo_id}' não encontrado no Hugging Face. "
+                        "Confira o nome 'autor/modelo'."
+                    ),
+                }
+            if resp.status_code != 200:
+                return {
+                    "ok": False,
+                    "error": (
+                        "Falha ao consultar o repositório no Hugging Face "
+                        f"(HTTP {resp.status_code}). Tente novamente."
+                    ),
+                }
+            data = resp.json()
+            siblings = data.get("siblings") or []
+            all_files = [
+                s.get("rfilename")
+                for s in siblings
+                if isinstance(s, dict) and s.get("rfilename")
+            ]
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": (
+                    "Não foi possível conectar ao Hugging Face para verificar "
+                    f"o repositório '{repo_id}': {exc}"
+                ),
+            }
+
+        patterns = (
+            allow_patterns if allow_patterns is not None
+            else self.DEFAULT_ALLOW_PATTERNS
+        )
+        matched = [f for f in all_files if self._matches_patterns(f, patterns)]
+        if not matched:
+            return {
+                "ok": False,
+                "error": self._incompatibility_message(repo_id, all_files, patterns),
+                "all_files": all_files,
+            }
+        return {"ok": True, "error": None, "all_files": all_files, "matched": matched}
+
     def fetch_expected_hashes(
         self,
         model_id: str,
@@ -1337,6 +1462,7 @@ class AIModelManager:
         revision: Optional[str] = None,
         expected_hashes: Optional[Dict[str, str]] = None,
         force: bool = False,
+        status_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
         """
         Executa o fluxo completo de instalação de um modelo de forma transacional:
@@ -1404,11 +1530,16 @@ class AIModelManager:
 
         # 0. Busca hashes SHA-256 esperados da fonte confiável (se não fornecidos)
         if expected_hashes is None:
+            self._emit_status(
+                status_callback, "Verificando integridade dos arquivos no Hugging Face..."
+            )
             expected_hashes = self.fetch_expected_hashes(
                 entry.repo_id,
                 revision=revision,
             )
         source_integrity_verified = expected_hashes is not None
+
+        self._emit_status(status_callback, "Baixando arquivos do modelo...")
 
         try:
             # 1. Download para diretório de trabalho (mesmo volume do destino)
@@ -1441,6 +1572,10 @@ class AIModelManager:
                 self.ensure_tokenizer_files(entry.repo_id, temp_dl_dir)
 
             # 2. Conversão PyTorch → CTranslate2 INT8 (em diretório temporário)
+            self._emit_status(
+                status_callback,
+                "Convertendo modelo para CTranslate2 (pode demorar alguns minutos)...",
+            )
             conv_result = self.convert_to_ct2(
                 model_id,
                 source_dir=str(temp_dl_dir),
@@ -1465,6 +1600,7 @@ class AIModelManager:
             converted_model_validated = conv_result.get("converted_model_validated", False)
 
             # 3. Validação de integridade no diretório temporário de conversão
+            self._emit_status(status_callback, "Validando e finalizando o modelo...")
             validation = self.validate_model(str(temp_conv_dir))
             if not validation["ok"]:
                 return {
@@ -1880,7 +2016,7 @@ class AIModelManager:
                 self._cleanup_temp(f"custom:{repo_id}")
             return {
                 "ok": False,
-                "error": f"Nenhum arquivo corresponde aos padrões {patterns} no repositório {repo_id}.",
+                "error": self._incompatibility_message(repo_id, all_files, patterns),
                 "source_integrity_verified": False,
             }
 
@@ -2037,6 +2173,7 @@ class AIModelManager:
         revision: Optional[str] = None,
         expected_hashes: Optional[Dict[str, str]] = None,
         force: bool = False,
+        status_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
         """
         Instala um modelo de um repo_id arbitrário do Hugging Face com fluxo
@@ -2081,6 +2218,22 @@ class AIModelManager:
                     "converted_model_validated": True,
                 }
 
+        # Preflight: rejeita cedo repositórios sem arquivos conversíveis
+        # (ex.: repositórios GGUF/llama.cpp ou só .safetensors), antes de
+        # criar diretórios temporários ou iniciar qualquer download.
+        preflight = self._preflight_custom_repo(
+            repo_id,
+            revision=revision,
+            allow_patterns=allow_patterns,
+            status_callback=status_callback,
+        )
+        if not preflight.get("ok"):
+            return {
+                "ok": False,
+                "error": preflight.get("error"),
+                "source_integrity_verified": False,
+            }
+
         safe_repo = re.sub(
             r"[^A-Za-z0-9._-]+", "_", repo_id.replace("/", "_").replace("\\", "_")
         )
@@ -2092,8 +2245,13 @@ class AIModelManager:
 
         # Busca hashes esperados da fonte confiável (se disponível)
         if expected_hashes is None:
+            self._emit_status(
+                status_callback, "Verificando integridade dos arquivos no Hugging Face..."
+            )
             expected_hashes = self.fetch_expected_hashes(repo_id, revision=revision)
         source_integrity_verified = expected_hashes is not None
+
+        self._emit_status(status_callback, "Baixando arquivos do modelo...")
 
         try:
             # 1. Download para diretório de trabalho
@@ -2124,6 +2282,10 @@ class AIModelManager:
                 self.ensure_tokenizer_files(repo_id, temp_dl_dir)
 
             # 2. Conversão PyTorch → CTranslate2 INT8
+            self._emit_status(
+                status_callback,
+                "Convertendo modelo para CTranslate2 (pode demorar alguns minutos)...",
+            )
             conv_result = self.convert_to_ct2(
                 f"custom:{repo_id}",
                 source_dir=str(temp_dl_dir),
@@ -2138,6 +2300,7 @@ class AIModelManager:
             temp_conv_dir = Path(conv_result["temp_conversion_dir"])
 
             # 3. Validação estrutural do modelo convertido
+            self._emit_status(status_callback, "Validando e finalizando o modelo...")
             validation = self.validate_model(str(temp_conv_dir))
             if not validation["ok"]:
                 return {
