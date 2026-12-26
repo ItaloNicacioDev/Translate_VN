@@ -1304,6 +1304,15 @@
     activeEngine: null,
     localModels: null,
     localAIEnabled: false,
+    localAIInstalled: false,
+    localActivePath: '',
+    localActiveModelId: '',
+    localModelsDir: '',
+    localInstalledModels: [],
+    localCatalogModels: [],
+    localHfResults: [],
+    localInstallDestTouched: false,
+    localModelBusy: false,
     creatorProfiles: [],
     selectedProfileId: null,
     updateInfo: null
@@ -1864,69 +1873,370 @@
   }
 
   /* IA Local */
+  function safeModelFolderName(modelId){
+    var raw = String(modelId || '').trim().replace(/\\/g, '/');
+    if(raw.indexOf('huggingface.co/') >= 0) raw = raw.split('huggingface.co/')[1];
+    raw = raw.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '');
+    var parts = raw.split('/').filter(function(p){ return !!p; });
+    if(parts.length > 2) parts = parts.slice(0, 2);
+    raw = parts.join('_');
+    raw = raw.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|[._]+$/g, '');
+    return raw || 'modelo_local';
+  }
+  function joinFsPath(base, child){
+    var b = String(base || '').trim();
+    if(!b) return String(child || '').trim();
+    b = b.replace(/[\\/]+$/, '');
+    return b + '\\' + String(child || '').replace(/^[\\/]+/, '');
+  }
+  function localInstallRoot(){
+    var input = $('aiLocalInstallDestInput');
+    var dest = input ? input.value.trim() : '';
+    if(!dest) dest = state.localModelsDir || '';
+    return dest;
+  }
+  function localModelTargetFor(modelId){
+    var root = localInstallRoot();
+    var folder = safeModelFolderName(modelId);
+    return root ? joinFsPath(root, folder) : '';
+  }
   async function loadAILocalConfig(){
     var c = await callApi('get_local_ai_config');
     if(c && typeof c === 'object'){
       state.localAIEnabled = !!c.enabled;
+      state.localAIInstalled = !!c.installed;
+      state.localActivePath = c.effective_path || c.model_path || '';
+      state.localActiveModelId = c.model_id || '';
+      state.localModelsDir = c.models_dir || state.localModelsDir || '';
+      state.localInstalledModels = Array.isArray(c.installed_models) ? c.installed_models : [];
+      state.localCatalogModels = Array.isArray(c.available_models) ? c.available_models : [];
       if(c.model_path !== undefined) $('aiLocalModelPathInput').value = c.model_path || '';
       if(c.device !== undefined) $('aiLocalDeviceGpu').checked = (c.device === 'cuda' || c.device === 'gpu');
       if(c.batch_size) $('aiLocalBatchSize').value = c.batch_size;
       if(c.source_lang) $('aiLocalSourceLang').value = c.source_lang;
       if(c.target_lang) $('aiLocalTargetLang').value = c.target_lang;
-      $('aiLocalModelInfo').textContent = c.model_installed ? (c.model_name || 'M2M100') : tr_ai('none');
+      var destInput = $('aiLocalInstallDestInput');
+      if(destInput && !state.localInstallDestTouched && !destInput.value.trim()){
+        destInput.value = state.localModelsDir || '';
+      }
+      renderDrives(c.drives);
+      renderInstalledLocalModels(state.localInstalledModels);
+      renderCatalogModels(state.localCatalogModels);
+      if(c.installed){
+        var info = '<strong style="color:var(--text-primary);">' + escapeHtml(c.model_name || 'Modelo local') + '</strong>';
+        if(c.model_id) info += ' <span class="badge ok">' + escapeHtml(c.model_id) + '</span>';
+        if(state.localActivePath){
+          info += '<div style="margin-top:4px;font-family:\'JetBrains Mono\',monospace;font-size:11px;word-break:break-all;">' + escapeHtml(state.localActivePath) + '</div>';
+        }
+        $('aiLocalModelInfo').innerHTML = info;
+      } else {
+        $('aiLocalModelInfo').textContent = tr_ai('none');
+      }
     }
     paintLocalAI();
+  }
+  function renderDrives(drives){
+    var box = $('aiLocalDrivesList');
+    if(!box) return;
+    if(!Array.isArray(drives) || !drives.length){ box.textContent = ''; return; }
+    box.innerHTML = 'Discos disponíveis: ' + drives.map(function(d){
+      var label = (d.letter ? d.letter + ':' : (d.path || '')) + (d.type ? ' (' + d.type + ')' : '');
+      return '<span style="display:inline-block;margin-right:8px;padding:2px 8px;border:1px solid var(--border-soft);border-radius:999px;">' + escapeHtml(label) + '</span>';
+    }).join('');
+  }
+  function renderInstalledLocalModels(models){
+    var box = $('aiLocalInstalledList');
+    if(!box) return;
+    if(!Array.isArray(models) || !models.length){
+      box.innerHTML = '<p class="plugin-empty">Nenhum modelo instalado. Baixe um modelo no catálogo ou pesquise no Hugging Face abaixo.</p>';
+      return;
+    }
+    box.innerHTML = models.map(function(m, idx){
+      var active = !!m.is_active;
+      var badges = '';
+      if(active) badges += ' <span class="badge ok">Ativo</span>';
+      if(m.source === 'custom') badges += ' <span class="badge wip">Hugging Face</span>';
+      if(m.source === 'manual') badges += ' <span class="badge wip">Pasta manual</span>';
+      var info = m.repo_id ? ('Repositório: ' + m.repo_id) : 'Sem repositório vinculado';
+      var actions = '';
+      if(!active) actions += '<button class="btn btn-small" onclick="activateInstalledModel(' + idx + ')">Usar este modelo</button>';
+      if(m.has_repo) actions += '<button class="btn btn-small" onclick="updateLocalModelByIndex(' + idx + ')">Atualizar</button>';
+      actions += '<button class="btn btn-small" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModelByIndex(' + idx + ')">Remover</button>';
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong>' + escapeHtml(m.name || m.model_id || 'Modelo') + badges + '</strong>' +
+          '<span style="display:block;word-break:break-all;">' + escapeHtml(m.path || '') + '</span>' +
+          '<span style="display:block;opacity:.75;">' + escapeHtml(info) + '</span>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' + actions + '</div>' +
+      '</div>';
+    }).join('');
+  }
+  function renderCatalogModels(models){
+    var box = $('aiLocalCatalogList');
+    if(!box) return;
+    if(!Array.isArray(models) || !models.length){
+      box.innerHTML = '<p class="plugin-empty">Nenhum modelo no catálogo.</p>';
+      return;
+    }
+    box.innerHTML = models.map(function(m, idx){
+      var size = m.size_mb ? (m.size_mb + ' MB') : '';
+      var langs = Array.isArray(m.languages) ? m.languages.join(', ') : (m.languages || '');
+      var installed = !!m.installed;
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong>' + escapeHtml(m.name || m.model_id) + (installed ? ' <span class="badge ok">Instalado</span>' : '') + '</strong>' +
+          '<span style="display:block;word-break:break-all;">' + escapeHtml((m.repo_id || '') + (size ? ' — ' + size : '')) + '</span>' +
+          (langs ? '<span style="display:block;opacity:.75;white-space:normal;">' + escapeHtml(langs) + '</span>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' +
+          '<button class="btn btn-small" onclick="downloadCatalogModel(' + idx + ')" id="btnInstallCatalog_' + idx + '">' + (installed ? 'Baixar novamente' : 'Baixar e usar') + '</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+  function renderHfResults(results){
+    var box = $('aiLocalHfResults');
+    if(!box) return;
+    if(!Array.isArray(results) || !results.length){
+      box.innerHTML = '<div style="color:var(--text-faint);">Nenhum modelo encontrado. Tente outro termo (ex.: m2m100, opus-mt, nllb).</div>';
+      return;
+    }
+    box.innerHTML = results.map(function(m, idx){
+      var compat = m.compatibility || 'untested';
+      var badge = compat === 'incompatible'
+        ? '<span class="badge" style="background:var(--danger-soft);color:var(--danger);">Incompatível</span>'
+        : (compat === 'tested' ? '<span class="badge ok">Testado</span>' : '<span class="badge wip">Não testado</span>');
+      var reason = m.compatibility_reason || '';
+      var downloads = (m.downloads !== undefined && m.downloads !== null) ? (' · ' + Number(m.downloads || 0).toLocaleString('pt-BR') + ' downloads') : '';
+      var disabled = compat === 'incompatible';
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong style="word-break:break-all;">' + escapeHtml(m.model_id || m.id || '') + ' ' + badge + '</strong>' +
+          '<span style="display:block;">' + escapeHtml((m.author || '') + (m.task ? ' · ' + m.task : '') + downloads) + '</span>' +
+          (reason ? '<span style="display:block;opacity:.75;white-space:normal;">' + escapeHtml(reason) + '</span>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' +
+          '<button class="btn btn-small" ' + (disabled ? 'disabled title="Arquitetura não compatível com o motor local" ' : '') + 'onclick="downloadHfResult(' + idx + ')" id="btnInstallHf_' + idx + '">Baixar e usar</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
   }
   function tr_ai(k){ return state.uiLang==='pt' ? 'Nenhum modelo instalado.' : 'No model installed.'; }
   function paintLocalAI(){
     $('aiLocalEnabledSwitch').classList.toggle('active', state.localAIEnabled);
-    $('aiLocalPathCard').style.display = state.localAIEnabled ? 'block' : 'none';
-    $('aiLocalEngineStatus').textContent = state.localAIEnabled ? 'IA Local: habilitada.' : 'IA Local: desabilitada.';
+    $('aiLocalEngineStatus').textContent = state.localAIEnabled
+      ? ('IA Local: habilitada.' + (state.localAIInstalled ? '' : ' Nenhum modelo instalado.'))
+      : 'IA Local: desabilitada.';
+    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
+    if(upd) upd.disabled = state.localModelBusy || !state.localAIInstalled;
+    if(rem) rem.disabled = state.localModelBusy || !state.localAIInstalled;
   }
   async function toggleLocalAIEnabled(){
-    state.localAIEnabled = !state.localAIEnabled;
+    var target = !state.localAIEnabled;
+    state.localAIEnabled = target;
     paintLocalAI();
-    await callApi('set_local_ai_enabled', state.localAIEnabled);
+    var r = await callApi('set_local_ai_enabled', target);
+    if(r === null){
+      state.localAIEnabled = !target;
+      paintLocalAI();
+    }
   }
   async function pickModelFolder(){
     var f = await callApi('pick_folder');
-    if(f && typeof f === 'string') $('aiLocalModelPathInput').value = f;
+    if(f && typeof f === 'string'){
+      $('aiLocalModelPathInput').value = f;
+      await useTypedModelPath();
+    }
+  }
+  async function pickInstallFolder(){
+    var f = await callApi('pick_folder');
+    if(f && typeof f === 'string'){
+      $('aiLocalInstallDestInput').value = f;
+      state.localInstallDestTouched = true;
+    }
   }
   async function pickHFModelFolder(){ return pickModelFolder(); }
+  async function useTypedModelPath(){
+    var path = $('aiLocalModelPathInput').value.trim();
+    if(!path){ showBanner('aiLocalActionBanner', 'Informe a pasta do modelo.', true); return; }
+    var r = await callApi('set_local_model_path', path);
+    if(r === null){
+      showBanner('aiLocalActionBanner', 'Não foi possível usar a pasta. Verifique se contém um modelo CTranslate2 válido (model.bin e config.json).', true);
+      return;
+    }
+    if(r && r.valid === false){
+      showBanner('aiLocalActionBanner', 'Pasta inválida: ' + (r.error || 'modelo CTranslate2 não encontrado.'), true);
+      return;
+    }
+    showBanner('aiLocalActionBanner', 'Modelo ativo definido.');
+    await loadAILocalConfig();
+  }
+  async function activateInstalledModel(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m || !m.path) return;
+    var r = await callApi('set_local_model_path', m.path);
+    if(r === null || (r && r.valid === false)){
+      showBanner('aiLocalActionBanner', 'Não foi possível ativar o modelo.', true);
+      return;
+    }
+    showBanner('aiLocalActionBanner', 'Modelo ativo: ' + (m.name || m.model_id || ''));
+    await loadAILocalConfig();
+  }
   async function saveLocalAIConfig(){
     var r = await callApi('save_local_ai_config', {
       enabled: state.localAIEnabled,
-      model_path: $('aiLocalModelPathInput').value,
+      model_path: $('aiLocalModelPathInput').value.trim(),
       device: $('aiLocalDeviceGpu').checked ? 'cuda' : 'cpu',
       batch_size: parseInt($('aiLocalBatchSize').value, 10) || 8,
       source_lang: $('aiLocalSourceLang').value,
       target_lang: $('aiLocalTargetLang').value
     });
-    if(r !== null) showBanner('aiLocalActionBanner', 'Configurações salvas.');
+    if(r !== null){
+      showBanner('aiLocalActionBanner', 'Configurações salvas.');
+      await loadAILocalConfig();
+    }
   }
-  async function installLocalModel(){
-    $('aiLocalDownloadStatus').textContent = 'Baixando...';
-    var r = await callApi('install_local_model', $('aiLocalModelPathInput').value);
-    $('aiLocalDownloadStatus').textContent = r !== null ? 'Concluído.' : 'Falhou.';
-    if(r !== null) $('aiLocalDownloadProgress').style.width = '100%';
-    loadAILocalConfig();
+  function setLocalModelBusy(busy, label){
+    state.localModelBusy = !!busy;
+    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
+    if(upd) upd.disabled = !!busy || !state.localAIInstalled;
+    if(rem) rem.disabled = !!busy || !state.localAIInstalled;
+    var searchBtn = $('btnSearchLocalModels');
+    if(searchBtn) searchBtn.disabled = !!busy;
+    if(busy && label) $('aiLocalDownloadStatus').textContent = label;
   }
-  async function updateLocalModel(){
-    $('aiLocalDownloadStatus').textContent = 'Atualizando...';
-    var r = await callApi('update_local_model');
-    $('aiLocalDownloadStatus').textContent = r !== null ? 'Concluído.' : 'Falhou.';
-    loadAILocalConfig();
+  async function downloadCatalogModel(idx){
+    var m = (state.localCatalogModels || [])[idx];
+    if(!m) return;
+    await installLocalModel(m.model_id, localModelTargetFor(m.repo_id || m.model_id));
   }
-  async function removeLocalModelFromUI(){
-    if(!confirm('Remover o modelo local instalado?')) return;
-    var r = await callApi('remove_local_model');
-    if(r !== null){ $('aiLocalDownloadProgress').style.width = '0%'; showBanner('aiLocalActionBanner', 'Modelo removido.'); }
-    loadAILocalConfig();
+  async function downloadHfResult(idx){
+    var m = (state.localHfResults || [])[idx];
+    if(!m) return;
+    var id = m.model_id || m.id || '';
+    if(!id) return;
+    await installLocalModel(id, localModelTargetFor(id));
+  }
+  async function installLocalModel(modelId, targetPath){
+    if(state.localModelBusy) return;
+    modelId = String(modelId || '').trim();
+    targetPath = String(targetPath || '').trim();
+    if(!modelId){
+      showBanner('aiLocalActionBanner', 'Escolha um modelo para baixar.', true);
+      return;
+    }
+    if(!targetPath){
+      showBanner('aiLocalActionBanner', 'Escolha a pasta de destino para novos downloads.', true);
+      return;
+    }
+    $('aiLocalDownloadProgress').style.width = '0%';
+    setLocalModelBusy(true, 'Baixando ' + modelId + '...');
+    var r = await callApi('install_local_model', modelId, targetPath);
+    setLocalModelBusy(false);
+    if(r !== null){
+      $('aiLocalDownloadProgress').style.width = '100%';
+      $('aiLocalDownloadStatus').textContent = 'Concluído.';
+      showBanner('aiLocalActionBanner', ((r && r.updated) ? 'Modelo atualizado: ' : 'Modelo baixado e ativado: ') + ((r && r.name) || modelId));
+      await loadAILocalConfig();
+    } else {
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      showBanner('aiLocalActionBanner', 'Falha ao baixar/instalar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+    }
+  }
+  async function updateLocalModel(modelId, path){
+    if(state.localModelBusy) return;
+    modelId = modelId || '';
+    path = path || '';
+    if(!modelId && !path){
+      path = state.localActivePath || $('aiLocalModelPathInput').value.trim();
+      modelId = state.localActiveModelId || '';
+    }
+    if(!path && !modelId){
+      showBanner('aiLocalActionBanner', 'Nenhum modelo ativo para atualizar.', true);
+      return;
+    }
+    if(!confirm('Atualizar o modelo? O download da revisão mais recente pode demorar e o modelo ficará indisponível durante a atualização.')) return;
+    $('aiLocalDownloadProgress').style.width = '0%';
+    setLocalModelBusy(true, 'Atualizando modelo...');
+    var r = await callApi('update_local_model', modelId, path);
+    setLocalModelBusy(false);
+    if(r !== null){
+      $('aiLocalDownloadProgress').style.width = '100%';
+      $('aiLocalDownloadStatus').textContent = 'Concluído.';
+      showBanner('aiLocalActionBanner', 'Modelo atualizado: ' + ((r && r.name) || modelId || path));
+      await loadAILocalConfig();
+    } else {
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      showBanner('aiLocalActionBanner', 'Falha ao atualizar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+    }
+  }
+  async function updateLocalModelByIndex(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m) return;
+    await updateLocalModel(m.model_id || '', m.path || '');
+  }
+  async function removeLocalModel(modelId, path){
+    if(state.localModelBusy) return;
+    modelId = modelId || '';
+    path = path || '';
+    if(!modelId && !path){
+      path = state.localActivePath || $('aiLocalModelPathInput').value.trim();
+      modelId = state.localActiveModelId || '';
+    }
+    if(!path && !modelId){
+      showBanner('aiLocalActionBanner', 'Nenhum modelo para remover.', true);
+      return;
+    }
+    var label = path || modelId;
+    if(!confirm('Remover o modelo de "' + label + '"? Os arquivos do modelo serão apagados do disco.')) return;
+    setLocalModelBusy(true, 'Removendo modelo...');
+    var r = await callApi('remove_local_model', modelId, path);
+    setLocalModelBusy(false);
+    if(r !== null){
+      $('aiLocalDownloadProgress').style.width = '0%';
+      $('aiLocalDownloadStatus').textContent = 'Pronto.';
+      showBanner('aiLocalActionBanner', 'Modelo removido.');
+      await loadAILocalConfig();
+    } else {
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      showBanner('aiLocalActionBanner', 'Falha ao remover o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+    }
+  }
+  async function removeLocalModelByIndex(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m) return;
+    await removeLocalModel(m.model_id || '', m.path || '');
+  }
+  async function searchAvailableModels(){
+    var input = $('aiLocalSearchInput');
+    var query = input ? input.value.trim() : '';
+    var box = $('aiLocalHfResults');
+    if(box) box.innerHTML = '<p class="plugin-empty">Buscando modelos no Hugging Face...</p>';
+    var btn = $('btnSearchLocalModels');
+    if(btn) btn.disabled = true;
+    var r = await callApi('search_hf_models', query, null, 'translation', 30);
+    if(btn) btn.disabled = false;
+    var results = null;
+    if(Array.isArray(r)) results = r;
+    else if(r && Array.isArray(r.data)) results = r.data;
+    if(results === null){
+      if(box) box.innerHTML = '<div style="color:var(--danger);">Não foi possível buscar modelos. Verifique a conexão com a internet.</div>';
+      return;
+    }
+    state.localHfResults = results;
+    renderHfResults(state.localHfResults);
   }
   window.onLocalModelProgress = function(p){
     var pct = Math.round(Number(p && p.percent !== undefined ? p.percent : p) || 0);
-    $('aiLocalDownloadProgress').style.width = pct + '%';
-    $('aiLocalDownloadStatus').textContent = pct + '%';
+    if(pct < 0) pct = 0;
+    if(pct > 100) pct = 100;
+    var fill = $('aiLocalDownloadProgress'), status = $('aiLocalDownloadStatus');
+    if(fill) fill.style.width = pct + '%';
+    if(status){
+      var label = p && p.status ? p.status : '';
+      status.textContent = label ? (pct + '% — ' + label) : (pct + '%');
+    }
   };
 
   /* Groq */
