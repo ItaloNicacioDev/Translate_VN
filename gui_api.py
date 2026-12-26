@@ -2452,6 +2452,7 @@ class Api:
                 "target_lang": local_ai.get("target_language", "pt"),
                 "installed_models": installed_models,
                 "available_models": available_models,
+                "models_dir": str(self._local_models_dir()),
                 "drives": drives,
             }
 
