@@ -28,10 +28,12 @@
         "compute_type": "int8",
         "batch_size": 8,
         "source_language": "auto",
-        "target_language": "pt"
+        "target_language": "pt",
+        "enabled": true,
+        "custom_model_path": "D:\\9Router\\testeIA"
     },
     "local_ai": {
-        "model_id": "m2m100_418m_int8",
+        "model_id": "custom_path",
         "device": "cpu",
         "compute_type": "int8",
         "batch_size": 8,
