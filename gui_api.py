@@ -1115,22 +1115,24 @@ class Api:
     def restore_dialogue(self, project_name=None, dialogue_id=None):
 
         def _restore():
-            if dialogue_id is None:
-                dialogue_id = project_name
+            d_id = dialogue_id
+            if d_id is None:
+                d_id = project_name
             else:
                 self._ensure_project_open(str(project_name))
-            return self.project_manager.restore_dialogue(int(dialogue_id))
+            return self.project_manager.restore_dialogue(int(d_id))
 
         return self._wrap(_restore)
 
     def delete_dialogue_translation(self, project_name=None, dialogue_id=None):
 
         def _delete():
-            if dialogue_id is None:
-                dialogue_id = project_name
+            d_id = dialogue_id
+            if d_id is None:
+                d_id = project_name
             else:
                 self._ensure_project_open(str(project_name))
-            return self.project_manager.delete_dialogue(int(dialogue_id))
+            return self.project_manager.delete_dialogue(int(d_id))
 
         return self._wrap(_delete)
 
