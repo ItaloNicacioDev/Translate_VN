@@ -1075,16 +1075,18 @@ class Api:
 
             # A UI chama list_dialogues(project_name, filtro). Mantemos
             # compatibilidade com a chamada antiga list_dialogues(filtro).
-            if status is None and project_name in (
+            p_name = project_name
+            status_filter = status
+            if status_filter is None and p_name in (
                 "pending", "translated", "reviewed"
             ):
-                project_name, status = None, project_name
+                p_name, status_filter = None, p_name
 
-            project = self._ensure_project_open(project_name)
+            project = self._ensure_project_open(p_name)
 
             return self.project_manager.load_dialogues(
                 project["id"],
-                status=status
+                status=status_filter
             )
 
         return self._wrap(_list)
