@@ -1072,7 +1072,9 @@ class AIModelManager:
         conv_parent.mkdir(parents=True, exist_ok=True)
 
         # Diretório temporário para a conversão (não grava diretamente no destino final)
-        safe_model_id = model_id.replace("/", "_").replace("\\", "_")
+        safe_model_id = re.sub(
+            r"[^A-Za-z0-9._-]+", "_", model_id.replace("/", "_").replace("\\", "_")
+        )
         temp_conv_dir = Path(
             tempfile.mkdtemp(
                 prefix=f"translatevn_conv_{safe_model_id}_", dir=str(conv_parent)
@@ -1797,7 +1799,9 @@ class AIModelManager:
             atomic = False
         else:
             ref_dir = self.models_dir
-            safe_repo = repo_id.replace("/", "_").replace("\\", "_")
+            safe_repo = re.sub(
+                r"[^A-Za-z0-9._-]+", "_", repo_id.replace("/", "_").replace("\\", "_")
+            )
             download_dir = Path(
                 tempfile.mkdtemp(
                     prefix=f"translatevn_dl_custom_{safe_repo}_", dir=str(ref_dir)
@@ -2042,8 +2046,8 @@ class AIModelManager:
         Com force=True (Atualizar modelo), baixa novamente a revisão mais
         recente e substitui a instalação existente com backup/rollback.
         """
-        repo_id = self.resolve_custom_repo_id(repo_id) or repo_id
-        if not repo_id or "/" not in repo_id:
+        repo_id = (self.resolve_custom_repo_id(repo_id) or repo_id or "").strip()
+        if not repo_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", repo_id):
             return {
                 "ok": False,
                 "error": f"repo_id inválido: {repo_id}. Use o formato 'autor/modelo' ou uma URL do Hugging Face.",
@@ -2077,7 +2081,9 @@ class AIModelManager:
                     "converted_model_validated": True,
                 }
 
-        safe_repo = repo_id.replace("/", "_").replace("\\", "_")
+        safe_repo = re.sub(
+            r"[^A-Za-z0-9._-]+", "_", repo_id.replace("/", "_").replace("\\", "_")
+        )
         staging_dir = Path(
             tempfile.mkdtemp(
                 prefix=f"translatevn_stage_custom_{safe_repo}_", dir=str(final_dir.parent)
