@@ -13,6 +13,8 @@ como `pywebview.api.nome_do_metodo(args)`, retornando uma Promise.
 
 import json
 import logging
+import re
+import shutil
 import threading
 import sqlite3
 import subprocess
@@ -1786,47 +1788,490 @@ class Api:
     # ===================================================
     # Gerenciamento de modelos locais (IA Local)
     # ===================================================
+    # ---------- helpers internos de modelos locais ----------
+    def _local_models_dir(self) -> Path:
+        return Path(getattr(self.model_manager, "models_dir", "models"))
+
+    @staticmethod
+    def _safe_model_folder(model_id: str) -> str:
+        """Converte 'autor/modelo' em nome de pasta seguro para o Windows."""
+        raw = (model_id or "").strip().replace("\\", "/")
+        if "huggingface.co/" in raw:
+            raw = raw.split("huggingface.co/", 1)[1]
+        raw = raw.split("?")[0].split("#")[0].strip("/")
+        parts = [p for p in raw.split("/") if p]
+        if len(parts) > 2:
+            parts = parts[:2]
+        raw = "_".join(parts)
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._")
+        return safe or "modelo_local"
+
+    def _catalog_entry_for_repo(self, repo_id: str):
+        if not repo_id:
+            return None
+        low = repo_id.strip().lower()
+        for entry in self.model_manager.CATALOG.values():
+            if entry.repo_id.lower() == low:
+                return entry
+        return None
+
+    def _list_installed_local_models(self, active_path: str = "") -> list:
+        """Lista modelos locais instalados (catálogo, registrados e caminho ativo)."""
+        manager = self.model_manager
+        models = []
+        seen = set()
+        active_norm = ""
+        if active_path:
+            try:
+                active_norm = str(Path(active_path).resolve()).lower()
+            except Exception:
+                active_norm = str(active_path).lower()
+
+        def _add(item):
+            p = item.get("path")
+            if not p:
+                return
+            try:
+                key = str(Path(p).resolve()).lower()
+            except Exception:
+                key = str(p).lower()
+            if key in seen:
+                return
+            try:
+                validation = manager.validate_model(p)
+            except Exception:
+                validation = {"ok": False}
+            if not validation.get("ok"):
+                return
+            seen.add(key)
+            item["is_active"] = (key == active_norm)
+            models.append(item)
+
+        # 1) catálogo instalado no caminho padrão
+        for entry in manager.CATALOG.values():
+            if manager.is_installed(entry.model_id):
+                mp = manager.model_path(entry.model_id)
+                _add({
+                    "model_id": entry.model_id,
+                    "repo_id": entry.repo_id,
+                    "name": entry.name,
+                    "path": str(mp),
+                    "source": "catalog",
+                    "compatibility": entry.compatibility,
+                    "compatibility_reason": entry.compatibility_reason,
+                    "commit_hash": entry.commit_hash,
+                    "has_repo": True,
+                })
+
+        # 2) modelos registrados (custom_models.json), inclusive catálogo em pasta custom
+        try:
+            registered = manager.list_custom_models()
+        except Exception:
+            registered = []
+        for reg in registered:
+            path = reg.get("local_path")
+            repo_id = (reg.get("repo_id") or "").strip()
+            if not path:
+                continue
+            cat = self._catalog_entry_for_repo(repo_id)
+            _add({
+                "model_id": cat.model_id if cat else (repo_id or "custom"),
+                "repo_id": repo_id,
+                "name": cat.name if cat else (repo_id.split("/")[-1] or Path(path).name),
+                "path": path,
+                "source": "catalog" if cat else "custom",
+                "compatibility": "tested" if cat else "untested",
+                "compatibility_reason": "",
+                "commit_hash": reg.get("commit_hash"),
+                "has_repo": bool(repo_id),
+            })
+
+        # 3) caminho configurado manualmente (ex.: pasta copiada de outro lugar)
+        if active_path:
+            _add({
+                "model_id": "custom_path",
+                "repo_id": "",
+                "name": Path(active_path).name or active_path,
+                "path": active_path,
+                "source": "manual",
+                "compatibility": "tested",
+                "compatibility_reason": "Modelo em pasta personalizada.",
+                "commit_hash": None,
+                "has_repo": False,
+            })
+
+        # ativos primeiro
+        models.sort(key=lambda m: (not m.get("is_active"), (m.get("name") or "").lower()))
+        return models
+
+    def _list_available_local_models(self) -> list:
+        manager = self.model_manager
+        try:
+            registered = manager.list_custom_models()
+        except Exception:
+            registered = []
+        registered_repos = {
+            (r.get("repo_id") or "").strip().lower()
+            for r in registered
+            if r.get("local_path")
+        }
+        available = []
+        for m in manager.list_available():
+            available.append({
+                "model_id": m.model_id,
+                "name": m.name,
+                "repo_id": m.repo_id,
+                "languages": m.languages,
+                "size_mb": m.size_mb,
+                "ram_mb_estimate": m.ram_mb_estimate,
+                "license": m.license,
+                "compatibility": m.compatibility,
+                "compatibility_reason": m.compatibility_reason,
+                "installed": (
+                    manager.is_installed(m.model_id)
+                    or m.repo_id.strip().lower() in registered_repos
+                ),
+            })
+        return available
+
+    def _find_installed_local_entry(self, model_id: str = "", path: str = ""):
+        config = self.project_manager.config
+        cfg_path = (config.get("local_model_path", "") or "").strip()
+        search_path = (path or cfg_path or "").strip()
+        models = self._list_installed_local_models(search_path)
+        if search_path:
+            try:
+                target = str(Path(search_path).resolve()).lower()
+            except Exception:
+                target = search_path.lower()
+            for m in models:
+                mp = m.get("path") or ""
+                try:
+                    mp_norm = str(Path(mp).resolve()).lower()
+                except Exception:
+                    mp_norm = mp.lower()
+                if mp_norm == target:
+                    return m
+        if model_id:
+            mid = model_id.strip().lower()
+            for m in models:
+                if (
+                    (m.get("model_id") or "").lower() == mid
+                    or (m.get("repo_id") or "").lower() == mid
+                ):
+                    return m
+        return None
+
+    def _make_local_progress_cb(self, model_id: str):
+        last = {"time": 0.0, "pct": -1}
+
+        def _cb(downloaded, total):
+            try:
+                downloaded = int(downloaded or 0)
+                total = int(total or 0)
+            except Exception:
+                return
+            if total <= 0:
+                return
+            pct = max(0, min(99, int(downloaded * 100 / total)))
+            now = time.time()
+            if pct != last["pct"] and (now - last["time"] >= 0.25 or pct >= 99):
+                last["pct"] = pct
+                last["time"] = now
+                self._push("onLocalModelProgress", {
+                    "percent": pct,
+                    "status": "Baixando modelo...",
+                    "model_id": model_id,
+                    "done": False,
+                })
+
+        return _cb
+
+    def _install_local_model_impl(
+        self,
+        model_id: str,
+        target_path: str = "",
+        force: bool = False,
+    ) -> dict:
+        """
+        Implementação comum de instalação/atualização de modelo local.
+        Aceita tanto um model_id do catálogo quanto um repo_id/URL do Hugging Face.
+        """
+        model_id = (model_id or "").strip()
+        target_path = (target_path or "").strip()
+        if not model_id:
+            raise ValueError(
+                "Informe o modelo que deseja baixar (ex.: facebook/m2m100_418M)."
+            )
+
+        manager = self.model_manager
+        entry = manager.CATALOG.get(model_id)
+        repo_id = ""
+        resolved_target = target_path
+
+        if entry is not None:
+            repo_id = entry.repo_id
+        else:
+            repo_id = manager.resolve_custom_repo_id(model_id) or ""
+            if not repo_id:
+                raise ValueError(
+                    f"Modelo '{model_id}' não está no catálogo e não é um repositório "
+                    "válido do Hugging Face. Use o formato autor/modelo "
+                    "(ex.: facebook/m2m100_418M)."
+                )
+            if not resolved_target:
+                resolved_target = str(
+                    self._local_models_dir() / self._safe_model_folder(repo_id)
+                )
+
+        progress_cb = self._make_local_progress_cb(model_id)
+
+        if entry is not None:
+            result = manager.install_model_complete(
+                model_id,
+                target_dir_override=(resolved_target or None),
+                progress_callback=progress_cb,
+                force=force,
+            )
+            installed_path = (
+                result.get("model_path")
+                or resolved_target
+                or (str(manager.model_path(model_id)) if manager.model_path(model_id) else "")
+            )
+        else:
+            result = manager.install_custom_hf_model(
+                repo_id,
+                resolved_target,
+                progress_callback=progress_cb,
+                force=force,
+            )
+            installed_path = result.get("model_path") or resolved_target
+
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "Falha ao instalar o modelo.")
+
+        installed_path = str(Path(installed_path))
+        try:
+            manager.register_installed_model(
+                repo_id,
+                installed_path,
+                commit_hash=result.get("commit_hash"),
+            )
+        except Exception as exc:
+            self.logger.warning(f"Falha ao registrar modelo instalado: {exc}")
+
+        config = self.project_manager.config
+        local_ai = dict(config.get("local_ai", {}) or {})
+        model_id_for_engine = entry.model_id if entry is not None else repo_id
+        local_ai["model_id"] = model_id_for_engine
+        enabled = bool(config.get("local_ai_enabled", False))
+        config.update({
+            "local_model_path": installed_path,
+            "local_ai": local_ai,
+        })
+
+        # Descarta instância antiga (se carregada) e aponta o motor para o novo modelo
+        self.ai_local.unload()
+        self.ai_local.set_config({
+            **local_ai,
+            "enabled": enabled,
+            "custom_model_path": installed_path,
+        })
+
+        self._push("onLocalModelProgress", {
+            "percent": 100,
+            "status": "Concluído.",
+            "model_id": model_id,
+            "done": True,
+        })
+
+        return {
+            "installed": True,
+            "updated": bool(force),
+            "model_id": model_id_for_engine,
+            "repo_id": repo_id,
+            "name": entry.name if entry is not None else (repo_id.split("/")[-1] or repo_id),
+            "path": installed_path,
+            "already_installed": bool(result.get("already_installed")),
+            "commit_hash": result.get("commit_hash"),
+        }
+
     def get_local_models(self):
         """Lista modelos locais disponíveis e instalados."""
         def _get():
-            available = []
-            for m in self.model_manager.list_available():
-                available.append({
-                    "model_id": m.model_id,
-                    "name": m.name,
-                    "languages": m.languages,
-                    "size_mb": m.size_mb,
-                    "ram_mb_estimate": m.ram_mb_estimate,
-                    "license": m.license,
-                    "installed": self.model_manager.is_installed(m.model_id),
-                })
-            return {"models": available}
+            return {
+                "models": self._list_available_local_models(),
+                "installed": self._list_installed_local_models(
+                    (self.project_manager.config.get("local_model_path", "") or "")
+                    or self._effective_local_model_path()
+                ),
+            }
 
         return self._wrap(_get)
 
-    def install_local_model(self, model_id: str):
+    def _effective_local_model_path(self) -> str:
+        config = self.project_manager.config
+        model_path = (config.get("local_model_path", "") or "").strip()
+        if model_path and self.model_manager.validate_model(model_path)["ok"]:
+            return model_path
+        local_ai = config.get("local_ai", {}) or {}
+        model_id = local_ai.get("model_id", "m2m100_418m_int8")
+        if self.model_manager.is_installed(model_id):
+            mp = self.model_manager.model_path(model_id)
+            return str(mp) if mp else ""
+        return ""
+
+    def install_local_model(self, model_id: str = "", target_path: str = ""):
         """
         Instala (baixa) um modelo local sob demanda do usuário.
         Não faz download automático.
         """
         def _install():
-            if not self.model_manager.is_installed(model_id):
-                result = self.model_manager.download_model(model_id)
-                if not result["ok"]:
-                    raise RuntimeError(result["error"])
-            return {"installed": True, "model_id": model_id}
+            return self._install_local_model_impl(
+                model_id, target_path, force=False
+            )
 
         return self._wrap(_install, lock=False)
 
-    def remove_local_model(self, model_id: str):
-        """Remove um modelo instalado do disco."""
+    def update_local_model(self, model_id: str = "", path: str = ""):
+        """
+        Atualiza o modelo instalado: baixa novamente a revisão mais recente
+        do repositório de origem e substitui a instalação com backup/rollback.
+        """
+        def _update():
+            search_path = (path or "").strip()
+            model_id = (model_id or "").strip()
+            entry = self._find_installed_local_entry(model_id, search_path)
+            if entry is None and not model_id and not search_path:
+                entry = self._find_installed_local_entry(
+                    "", (self.project_manager.config.get("local_model_path", "") or "")
+                )
+            if entry is None:
+                raise RuntimeError(
+                    "Nenhum modelo instalado encontrado para atualizar. "
+                    "Baixe um modelo na lista de modelos disponíveis."
+                )
+            repo_id = (entry.get("repo_id") or "").strip()
+            if not repo_id:
+                raise ValueError(
+                    "Este modelo foi instalado manualmente em uma pasta e não está "
+                    "vinculado a um repositório do Hugging Face, portanto não pode ser "
+                    "atualizado automaticamente. Baixe novamente um modelo na lista "
+                    "de modelos disponíveis."
+                )
+            target_path = entry.get("path") or search_path
+            if not target_path:
+                raise RuntimeError("Caminho do modelo não encontrado.")
+            cat = self._catalog_entry_for_repo(repo_id)
+            install_id = cat.model_id if cat is not None else repo_id
+            return self._install_local_model_impl(
+                install_id, target_path, force=True
+            )
+
+        return self._wrap(_update, lock=False)
+
+    def remove_local_model(self, model_id: str = "", path: str = ""):
+        """
+        Remove um modelo instalado do disco.
+        Aceita model_id do catálogo, repo_id custom OU o caminho (path) da pasta.
+        """
         def _remove():
-            result = self.model_manager.remove_model(model_id)
+            model_id = (model_id or "").strip()
+            path = (path or "").strip()
+            config = self.project_manager.config
+            cfg_path = (config.get("local_model_path", "") or "").strip()
+
+            if not model_id and not path:
+                if cfg_path and self.model_manager.validate_model(cfg_path)["ok"]:
+                    path = cfg_path
+                else:
+                    local_ai = config.get("local_ai", {}) or {}
+                    model_id = local_ai.get("model_id", "m2m100_418m_int8")
+
+            if path:
+                p = Path(path)
+                if not p.exists():
+                    self.model_manager.unregister_installed_model_by_path(str(p))
+                    if cfg_path and self._same_path(cfg_path, str(p)):
+                        config.update({"local_model_path": ""})
+                        self.ai_local.unload()
+                        self.ai_local.set_custom_model_path(None)
+                    raise RuntimeError("Pasta do modelo não encontrada no disco.")
+
+                resolved = p.resolve()
+                models_dir = self._local_models_dir()
+                try:
+                    models_dir_resolved = models_dir.resolve()
+                except Exception:
+                    models_dir_resolved = models_dir
+                if resolved.parent == resolved:
+                    raise RuntimeError("Caminho inválido para remoção.")
+                if self._same_path(str(resolved), str(models_dir_resolved)):
+                    raise RuntimeError("Não é permitido remover a pasta raiz de modelos.")
+                if not (p / "model.bin").exists():
+                    raise RuntimeError(
+                        "A pasta informada não parece ser um modelo CTranslate2 "
+                        "válido (model.bin ausente). Nada foi removido."
+                    )
+
+                catalog_match = None
+                for entry in self.model_manager.CATALOG.values():
+                    mp = self.model_manager.model_path(entry.model_id)
+                    if mp and self._same_path(str(mp), str(resolved)):
+                        catalog_match = entry
+
+                self.ai_local.unload()
+                try:
+                    shutil.rmtree(p)
+                except Exception as exc:
+                    raise RuntimeError(f"Falha ao remover a pasta do modelo: {exc}")
+
+                self.model_manager.unregister_installed_model_by_path(str(p))
+                if catalog_match is not None:
+                    catalog_match.installed = False
+                    catalog_match.local_path = None
+                    catalog_match.ct2_converted = False
+                if cfg_path and self._same_path(cfg_path, str(resolved)):
+                    config.update({"local_model_path": ""})
+                    self.ai_local.set_custom_model_path(None)
+                    local_ai = dict(config.get("local_ai", {}) or {})
+                    self.ai_local.set_config({
+                        **local_ai,
+                        "enabled": bool(config.get("local_ai_enabled", False)),
+                        "custom_model_path": None,
+                    })
+                return {"removed": True, "model_id": model_id, "path": str(resolved)}
+
+            if model_id in self.model_manager.CATALOG:
+                mp = self.model_manager.model_path(model_id)
+                result = self.model_manager.remove_model(model_id)
+                if not result["ok"]:
+                    raise RuntimeError(result["error"])
+                if mp:
+                    self.model_manager.unregister_installed_model_by_path(str(mp))
+                if cfg_path and mp and self._same_path(cfg_path, str(mp)):
+                    config.update({"local_model_path": ""})
+                    self.ai_local.set_custom_model_path(None)
+                return {"removed": True, "model_id": model_id}
+
+            repo_id = self.model_manager.resolve_custom_repo_id(model_id) or model_id
+            reg = self.model_manager.get_custom_model(repo_id)
+            result = self.model_manager.remove_custom_model(repo_id)
             if not result["ok"]:
                 raise RuntimeError(result["error"])
-            return {"removed": True, "model_id": model_id}
+            if reg and reg.get("local_path") and cfg_path and self._same_path(cfg_path, reg["local_path"]):
+                config.update({"local_model_path": ""})
+                self.ai_local.set_custom_model_path(None)
+            return {"removed": True, "model_id": model_id, "repo_id": repo_id}
 
         return self._wrap(_remove, lock=False)
+
+    @staticmethod
+    def _same_path(a: str, b: str) -> bool:
+        try:
+            return str(Path(a).resolve()).lower() == str(Path(b).resolve()).lower()
+        except Exception:
+            return str(a).strip().lower() == str(b).strip().lower()
 
     def search_hf_models(
         self,
@@ -1847,11 +2292,102 @@ class Api:
                     task=task,
                     limit=limit,
                 )
+                for item in results:
+                    text = (
+                        (item.get("model_id") or "") + " "
+                        + " ".join(item.get("tags") or [])
+                    ).lower()
+                    if "m2m100" in text or "m2m_100" in text:
+                        item["compatibility"] = "untested"
+                        item["compatibility_reason"] = (
+                            "Família M2M100 — mesma arquitetura do modelo de "
+                            "referência do motor local."
+                        )
+                    elif any(k in text for k in ("nllb", "marian", "mbart", "t5")):
+                        item["compatibility"] = "untested"
+                        item["compatibility_reason"] = (
+                            "Arquitetura potencialmente compatível com CTranslate2; "
+                            "não testada."
+                        )
+                    else:
+                        item["compatibility"] = "incompatible"
+                        item["compatibility_reason"] = (
+                            "Compatibilidade não confirmada com o motor local "
+                            "(prefira modelos da família M2M100)."
+                        )
                 return {"ok": True, "data": results, "error": None}
             except Exception as exc:
                 return {"ok": False, "data": [], "error": str(exc)}
 
         return self._wrap(_search)
+
+    def save_local_ai_config(self, settings: dict):
+        """Salva e aplica as configurações da IA Local (habilitado, modelo, lote, idiomas)."""
+        def _save():
+            settings = settings if isinstance(settings, dict) else {}
+            config = self.project_manager.config
+            local_ai = dict(config.get("local_ai", {}) or {})
+
+            if settings.get("model_id"):
+                local_ai["model_id"] = settings["model_id"]
+            if "device" in settings:
+                dev = str(settings.get("device") or "cpu").lower()
+                local_ai["device"] = "cuda" if dev in ("cuda", "gpu") else "cpu"
+            if settings.get("compute_type"):
+                local_ai["compute_type"] = settings["compute_type"]
+            if "batch_size" in settings:
+                try:
+                    local_ai["batch_size"] = max(1, min(64, int(settings["batch_size"])))
+                except Exception:
+                    pass
+            if "source_language" in settings or "source_lang" in settings:
+                local_ai["source_language"] = (
+                    settings.get("source_language")
+                    or settings.get("source_lang")
+                    or "auto"
+                )
+            if "target_language" in settings or "target_lang" in settings:
+                local_ai["target_language"] = (
+                    settings.get("target_language")
+                    or settings.get("target_lang")
+                    or "pt"
+                )
+
+            enabled = bool(settings.get("enabled", config.get("local_ai_enabled", False)))
+            model_path = settings.get("model_path", config.get("local_model_path", "")) or ""
+            model_path = str(model_path).strip()
+            if model_path:
+                if not Path(model_path).exists():
+                    raise ValueError(f"A pasta do modelo não existe: {model_path}")
+                validation = self.model_manager.validate_model(model_path)
+                if not validation.get("ok"):
+                    raise ValueError(
+                        "A pasta escolhida não contém um modelo CTranslate2 válido: "
+                        + str(validation.get("error") or "modelo inválido")
+                    )
+
+            old_path = (config.get("local_model_path", "") or "").strip()
+            config.update({
+                "local_ai": local_ai,
+                "local_ai_enabled": enabled,
+                "local_model_path": model_path,
+            })
+            if old_path != model_path:
+                self.ai_local.unload()
+            self.ai_local.set_config({
+                **local_ai,
+                "enabled": enabled,
+                "custom_model_path": model_path or None,
+            })
+            self.ai_local.set_enabled(enabled)
+            return {
+                "saved": True,
+                "enabled": enabled,
+                "model_path": model_path,
+                "config": local_ai,
+            }
+
+        return self._wrap(_save)
 
     # ===================================================
     # IA Local - configuração persistente (habilitado, caminho)
@@ -1860,9 +2396,10 @@ class Api:
         """Retorna configuracao completa da IA Local (habilitado, caminho, modelo instalado)."""
         def _get():
             config = self.project_manager.config
-            local_ai = config.get("local_ai", {}) or {}
+            local_ai = dict(config.get("local_ai", {}) or {})
             enabled = bool(config.get("local_ai_enabled", False))
-            model_path = config.get("local_model_path", "") or ""
+            model_path = (config.get("local_model_path", "") or "").strip()
+            model_id = local_ai.get("model_id", "m2m100_418m_int8") or "m2m100_418m_int8"
 
             effective_path = None
             installed = False
@@ -1870,27 +2407,52 @@ class Api:
 
             if model_path:
                 validation = self.model_manager.validate_model(model_path)
-                installed = validation["ok"]
-                effective_path = model_path
-            else:
-                model_id = local_ai.get("model_id", "m2m100_418m_int8")
-                installed = self.model_manager.is_installed(model_id)
-                effective_path = str(self.model_manager.model_path(model_id)) if installed else None
+                installed = bool(validation.get("ok"))
+                effective_path = model_path if installed else None
+            if not effective_path and self.model_manager.is_installed(model_id):
+                installed = True
+                mp = self.model_manager.model_path(model_id)
+                effective_path = str(mp) if mp else None
 
+            # Mantém o motor sincronizado com a configuração persistida
+            self.ai_local.set_config({
+                **local_ai,
+                "model_id": model_id,
+                "enabled": enabled,
+                "custom_model_path": model_path or None,
+            })
             self.ai_local.set_enabled(enabled)
-            if model_path:
-                self.ai_local.set_custom_model_path(model_path)
-            else:
-                self.ai_local.set_custom_model_path(None)
+
+            model_name = ""
+            if effective_path:
+                entry = self._find_installed_local_entry("", effective_path)
+                if entry:
+                    model_name = entry.get("name") or ""
+                if not model_name:
+                    model_name = Path(effective_path).name
+
+            installed_models = self._list_installed_local_models(effective_path or "")
+            available_models = self._list_available_local_models()
+            drives = self.model_manager.get_available_drives()
 
             return {
                 "enabled": enabled,
                 "model_path": model_path,
                 "effective_path": effective_path,
                 "installed": installed,
+                "model_installed": installed,
+                "model_id": model_id,
+                "model_name": model_name,
                 "validation": validation,
                 "model_config": local_ai,
-                "drives": self.model_manager.get_available_drives(),
+                "device": local_ai.get("device", "cpu"),
+                "compute_type": local_ai.get("compute_type", "int8"),
+                "batch_size": local_ai.get("batch_size", 32),
+                "source_lang": local_ai.get("source_language", "auto"),
+                "target_lang": local_ai.get("target_language", "pt"),
+                "installed_models": installed_models,
+                "available_models": available_models,
+                "drives": drives,
             }
 
         return self._wrap(_get)
@@ -1908,22 +2470,54 @@ class Api:
         return self._wrap(_set)
 
     def set_local_model_path(self, path: str):
-        """Define o caminho da pasta do modelo (qualquer disco)."""
+        """Define o caminho da pasta do modelo ativo (qualquer disco)."""
         def _set():
+            path = (path or "").strip()
             config = self.project_manager.config
-            config.update({
-                "local_model_path": path,
-            })
-            self.ai_local.set_custom_model_path(path if path else None)
 
-            if path:
-                validation = self.model_manager.validate_model(path)
+            if not path:
+                old_path = (config.get("local_model_path", "") or "").strip()
+                config.update({"local_model_path": ""})
+                if old_path:
+                    self.ai_local.unload()
+                self.ai_local.set_custom_model_path(None)
+                local_ai = dict(config.get("local_ai", {}) or {})
+                self.ai_local.set_config({
+                    **local_ai,
+                    "enabled": bool(config.get("local_ai_enabled", False)),
+                    "custom_model_path": None,
+                })
+                return {"path": "", "valid": False, "error": "Caminho vazio."}
+
+            validation = self.model_manager.validate_model(path)
+            if not validation.get("ok"):
                 return {
                     "path": path,
-                    "valid": validation["ok"],
+                    "valid": False,
                     "error": validation.get("error"),
                 }
-            return {"path": "", "valid": False, "error": "Caminho vazio."}
+
+            entry = self._find_installed_local_entry("", path)
+            local_ai = dict(config.get("local_ai", {}) or {})
+            if entry and entry.get("model_id"):
+                local_ai["model_id"] = entry["model_id"]
+            old_path = (config.get("local_model_path", "") or "").strip()
+            config.update({
+                "local_model_path": path,
+                "local_ai": local_ai,
+            })
+            if old_path != path:
+                self.ai_local.unload()
+            self.ai_local.set_config({
+                **local_ai,
+                "enabled": bool(config.get("local_ai_enabled", False)),
+                "custom_model_path": path,
+            })
+            return {
+                "path": path,
+                "valid": True,
+                "error": None,
+            }
 
         return self._wrap(_set)
 
@@ -1981,32 +2575,16 @@ class Api:
 
         return self._wrap(_get)
 
-    def install_local_model_to_path(self, model_id: str, target_path: str):
+    def install_local_model_to_path(self, model_id: str, target_path: str = "", force: bool = False):
         """
         Instala (baixa e converte) um modelo em caminho específico
-        escolhido pelo usuário. Não faz download automático.
-        A instalação é independente da habilitação da IA Local:
-        instalação, habilitação e carregamento são operações separadas.
+        escolhido pelo usuário. Aceita model_id do catálogo ou repo_id/URL
+        do Hugging Face. Não faz download automático.
         """
         def _install():
-            result = self.model_manager.install_model_complete(
-                model_id,
-                target_dir_override=target_path,
+            return self._install_local_model_impl(
+                model_id, target_path, force=bool(force)
             )
-            if not result["ok"]:
-                raise RuntimeError(result["error"])
-
-            self.project_manager.config.update({
-                "local_model_path": target_path,
-            })
-            self.ai_local.set_custom_model_path(target_path)
-
-            return {
-                "installed": True,
-                "model_id": model_id,
-                "path": target_path,
-                "commit_hash": result.get("commit_hash"),
-            }
 
         return self._wrap(_install, lock=False)
 
