@@ -777,12 +777,12 @@ class Api:
 
         return self._wrap(_cancel, lock=False)
 
-    def reset_all_translations(self):
+    def reset_all_translations(self, project_name: str = None):
         """Marca todos os diálogos do projeto atual como 'pending'
         para permitir re-tradução completa."""
 
         def _reset():
-            project = self._require_current_project()
+            project = self._ensure_project_open(project_name)
             count = self.project_manager.reset_all_translations(project["id"])
             self.logger.info(
                 f"{count} diálogo(s) do projeto '{project['name']}' "
@@ -1069,11 +1069,18 @@ class Api:
 
         return results, interrupted
 
-    def list_dialogues(self, status: str = None):
+    def list_dialogues(self, project_name: str = None, status: str = None):
 
         def _list():
 
-            project = self._require_current_project()
+            # A UI chama list_dialogues(project_name, filtro). Mantemos
+            # compatibilidade com a chamada antiga list_dialogues(filtro).
+            if status is None and project_name in (
+                "pending", "translated", "reviewed"
+            ):
+                project_name, status = None, project_name
+
+            project = self._ensure_project_open(project_name)
 
             return self.project_manager.load_dialogues(
                 project["id"],
@@ -1103,19 +1110,27 @@ class Api:
             "reviewed"
         )
 
-    def restore_dialogue(self, dialogue_id: int):
+    def restore_dialogue(self, project_name=None, dialogue_id=None):
 
-        return self._wrap(
-            self.project_manager.restore_dialogue,
-            int(dialogue_id)
-        )
+        def _restore():
+            if dialogue_id is None:
+                dialogue_id = project_name
+            else:
+                self._ensure_project_open(str(project_name))
+            return self.project_manager.restore_dialogue(int(dialogue_id))
 
-    def delete_dialogue_translation(self, dialogue_id: int):
+        return self._wrap(_restore)
 
-        return self._wrap(
-            self.project_manager.delete_dialogue,
-            int(dialogue_id)
-        )
+    def delete_dialogue_translation(self, project_name=None, dialogue_id=None):
+
+        def _delete():
+            if dialogue_id is None:
+                dialogue_id = project_name
+            else:
+                self._ensure_project_open(str(project_name))
+            return self.project_manager.delete_dialogue(int(dialogue_id))
+
+        return self._wrap(_delete)
 
     def generate_package(self):
 
@@ -1525,10 +1540,16 @@ class Api:
             # Verificar se há chave no cofre antes de tentar
             api_key = self.groq_api._get_api_key()
             if not api_key:
-                return {"ok": False, "error": "Nenhuma API Key da Groq configurada no cofre seguro."}
+                raise RuntimeError(
+                    "Nenhuma API Key da Groq configurada no cofre seguro."
+                )
 
             ok, error = self.groq_api.test_connection()
-            return {"ok": ok, "error": error}
+            if not ok:
+                raise RuntimeError(
+                    error or "Falha ao testar a conexão com a Groq."
+                )
+            return {"ok": True, "connected": True}
 
         return self._wrap(_test, lock=False)
 
@@ -3369,6 +3390,374 @@ class Api:
             return {"reloaded": True}
         
         return self._wrap(_reload, lock=False)
+
+    # ===================================================
+    # Compatibilidade com a UI (aliases / adaptadores)
+    # ===================================================
+    # A UI (ui/index.html) chama alguns nomes de método que não
+    # existiam no backend Python. Estes adaptadores traduzem cada
+    # chamada para os métodos já existentes, mantendo o formato
+    # {ok, data/error} esperado pelo callApi() do JavaScript.
+
+    def _ensure_project_open(self, project_name: str = None):
+        """Garante que o projeto informado (ou o corrente) está aberto."""
+        name = (project_name or "").strip()
+        if not name:
+            return self._require_current_project()
+
+        current = self._current_project
+        if current is not None and current.get("name") == name:
+            return current
+
+        project = self.project_manager.open(name)
+        project_id = self.project_manager.get_id(name)
+        if project_id is None:
+            raise RuntimeError(
+                "Este projeto não possui registro no banco de dados "
+                "(foi criado por uma versão antiga?). Recrie o projeto."
+            )
+        project["id"] = project_id
+        self._current_project = project
+
+        # Mantém os idiomas do projeto sincronizados no motor ativo.
+        engine = self.get_active_engine()
+        if engine is not None:
+            engine.set_source_language(project.get("language_original") or "auto")
+            engine.set_target_language(
+                project.get("language_translation", "pt_BR").split("_")[0]
+            )
+        return project
+
+    def run_action(self, key: str, project_name: str = "", options: dict = None):
+        """Despacha as ações do painel do projeto chamadas pela UI."""
+        def _run():
+            opts = options if isinstance(options, dict) else {}
+            self._ensure_project_open(project_name)
+            action = (key or "").strip().lower()
+
+            if action == "detectar":
+                result = self.detect()
+            elif action == "extrair":
+                result = self.extract()
+            elif action == "ler":
+                result = self.index_dialogues()
+            elif action == "traduzir":
+                result = self.translate()
+            elif action == "gerar":
+                result = self.generate_package()
+            elif action == "aplicar":
+                result = self.apply_translation(
+                    create_backup=bool(opts.get("backup", True))
+                )
+            elif action == "remover":
+                result = self.remove_translation()
+            elif action == "revisar":
+                raise ValueError(
+                    "A ação 'revisar' é feita na própria interface."
+                )
+            else:
+                raise ValueError(f"Ação desconhecida: {key}")
+
+            if not isinstance(result, dict):
+                return result
+            if not result.get("ok"):
+                raise RuntimeError(
+                    result.get("error") or f"Falha ao executar a ação '{key}'."
+                )
+            return result.get("data")
+
+        return self._wrap(_run, lock=False)
+
+    def get_engines(self):
+        """Devolve os motores de tradução no formato usado pela UI."""
+        def _get():
+            res = self.get_translation_engines()
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error") or "Falha ao carregar os motores."
+                )
+            data = dict(res.get("data") or {})
+            active = data.get("active_engine")
+            engines = data.get("engines") or []
+            active_info = next(
+                (e for e in engines if e.get("id") == active), None
+            )
+            if active_info is None:
+                status = "Nenhum motor selecionado."
+            else:
+                ready = bool(active_info.get("is_ready"))
+                status = f"{active_info.get('label') or active}: " + (
+                    "pronto." if ready else "não configurado/pronto."
+                )
+            data["active"] = active
+            data["status"] = status
+            return data
+
+        return self._wrap(_get, lock=False)
+
+    def set_active_engine(self, name: str):
+        """Define o motor ativo ('local' ou 'groq'), aplicando na hora."""
+        def _set():
+            engine_id = (name or "").strip().lower()
+            if engine_id not in ("local", "groq"):
+                raise ValueError(f"Motor de tradução desconhecido: {name}")
+
+            config = self.project_manager.config
+            if engine_id == "local":
+                settings = dict(config.get("local_ai", {}) or {})
+                custom_path = (config.get("local_model_path", "") or "").strip()
+                if custom_path:
+                    settings["custom_model_path"] = custom_path
+                model_id = settings.get("model_id") or "m2m100_418m_int8"
+                if model_id not in self.model_manager.CATALOG and not custom_path:
+                    model_id = "m2m100_418m_int8"
+                settings["model_id"] = model_id
+                settings["enabled"] = bool(
+                    config.get("local_ai_enabled", True)
+                )
+            else:
+                settings = dict(config.get("groq_api", {}) or {})
+                if not settings.get("instructions"):
+                    settings["instructions"] = (
+                        self.groq_api._default_instructions()
+                    )
+                if not settings.get("base_url"):
+                    settings["base_url"] = "https://api.groq.com/openai/v1"
+
+            res = self.save_translation_engine(engine_id, settings)
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error")
+                    or f"Falha ao ativar o motor '{engine_id}'."
+                )
+            return res.get("data")
+
+        return self._wrap(_set, lock=False)
+
+    def get_groq_config(self):
+        """Configuração da Groq no formato esperado pela UI."""
+        def _get():
+            config = self.project_manager.config
+            groq_cfg = dict(config.get("groq_api", {}) or {})
+            try:
+                api_cfg = self.groq_api.get_config() or {}
+            except Exception:
+                api_cfg = {}
+
+            base_url = (
+                groq_cfg.get("base_url")
+                or api_cfg.get("base_url")
+                or "https://api.groq.com/openai/v1"
+            )
+            model = groq_cfg.get("model") or api_cfg.get("model") or ""
+
+            instructions = groq_cfg.get("instructions")
+            if instructions is None:
+                instructions = api_cfg.get("instructions")
+            if instructions is None:
+                instructions = self.groq_api._default_instructions()
+
+            source_lang = (
+                groq_cfg.get("source_language")
+                or api_cfg.get("source_language")
+                or "auto"
+            )
+            target_lang = (
+                groq_cfg.get("target_language")
+                or api_cfg.get("target_language")
+                or "pt"
+            )
+
+            try:
+                has_key = bool((self.groq_api._get_api_key() or "").strip())
+            except Exception:
+                has_key = bool(groq_cfg.get("api_key_stored", False))
+
+            models = []
+            for cached in getattr(self.groq_api, "_available_models", []) or []:
+                if isinstance(cached, dict):
+                    models.append(cached)
+                else:
+                    models.append({"id": str(cached)})
+            if model and not any(
+                (m.get("id") or m.get("name")) == model
+                for m in models if isinstance(m, dict)
+            ):
+                models.insert(0, {"id": model})
+
+            return {
+                "base_url": base_url,
+                "model": model,
+                "instructions": instructions,
+                "source_lang": source_lang,
+                "target_lang": target_lang,
+                "models": models,
+                "has_key": has_key,
+                "api_key_stored": bool(
+                    groq_cfg.get("api_key_stored", has_key)
+                ),
+            }
+
+        return self._wrap(_get, lock=False)
+
+    def save_groq_config(self, payload: dict):
+        """Salva a configuração da Groq enviada pela tela da UI."""
+        def _save():
+            data = payload if isinstance(payload, dict) else {}
+            config = self.project_manager.config
+
+            api_key = str(data.get("api_key") or "").strip()
+            if api_key:
+                res = self.save_groq_api_key(api_key)
+                if not res.get("ok"):
+                    raise RuntimeError(
+                        res.get("error")
+                        or "Falha ao salvar a API Key da Groq."
+                    )
+
+            current = dict(config.get("groq_api", {}) or {})
+            updated = dict(current)
+
+            if str(data.get("base_url") or "").strip():
+                updated["base_url"] = str(data["base_url"]).strip()
+            if "model" in data:
+                updated["model"] = str(data.get("model") or "").strip()
+            if "instructions" in data:
+                updated["instructions"] = str(
+                    data.get("instructions") or ""
+                )
+            if "source_lang" in data or "source_language" in data:
+                updated["source_language"] = str(
+                    data.get("source_lang")
+                    or data.get("source_language")
+                    or "auto"
+                )
+            if "target_lang" in data or "target_language" in data:
+                updated["target_language"] = str(
+                    data.get("target_lang")
+                    or data.get("target_language")
+                    or "pt"
+                )
+            if api_key:
+                updated["api_key_stored"] = True
+
+            engine_settings = {
+                "model": updated.get("model", ""),
+                "base_url": updated.get("base_url")
+                or "https://api.groq.com/openai/v1",
+                "api_key_stored": bool(updated.get("api_key_stored", False)),
+                "instructions": updated.get("instructions")
+                or self.groq_api._default_instructions(),
+                "source_language": updated.get("source_language", "auto"),
+                "target_language": updated.get("target_language", "pt"),
+            }
+
+            config.update({"groq_api": updated})
+            if config.get("translation_engine") == "groq":
+                config.update({
+                    "translation_engine_settings": engine_settings,
+                })
+            self.groq_api.set_config(engine_settings)
+            return {"saved": True, "config": engine_settings}
+
+        return self._wrap(_save, lock=False)
+
+    def list_groq_models(self):
+        """Lista os modelos da Groq como array (formato usado pela UI)."""
+        def _list():
+            res = self.get_groq_models()
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error") or "Falha ao listar modelos da Groq."
+                )
+            data = res.get("data") or {}
+            if not data.get("ok"):
+                raise RuntimeError(
+                    data.get("error")
+                    or "Não foi possível listar os modelos da Groq."
+                )
+            models = data.get("models") or []
+            normalized = []
+            for m in models:
+                if isinstance(m, dict):
+                    normalized.append(m)
+                else:
+                    normalized.append({"id": str(m)})
+            return normalized
+
+        return self._wrap(_list, lock=False)
+
+    def set_language_override(self, project_name: str, code: str):
+        """Salva o idioma de origem sobrescrito para o projeto."""
+        def _set():
+            self._ensure_project_open(project_name)
+            res = self.update_project_language((code or "").strip())
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error") or "Falha ao salvar o idioma."
+                )
+            return res.get("data")
+
+        return self._wrap(_set, lock=False)
+
+    def save_dialogue(self, project_name: str, dialogue_id, translated: str):
+        """Salva a tradução editada de um diálogo (tela de revisão)."""
+        def _save():
+            self._ensure_project_open(project_name)
+            res = self.update_dialogue(dialogue_id, translated)
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error") or "Falha ao salvar o diálogo."
+                )
+            return res.get("data")
+
+        return self._wrap(_save, lock=False)
+
+    def list_translation_memory(self, project_name: str = "", term: str = ""):
+        """Lista/pesquisa a memória de tradução do projeto."""
+        def _list():
+            self._ensure_project_open(project_name)
+            query = (term or "").strip()
+            if query:
+                res = self.search_translation_memory(query)
+            else:
+                res = self.get_translation_memory()
+            if not res.get("ok"):
+                raise RuntimeError(
+                    res.get("error")
+                    or "Falha ao carregar a memória de tradução."
+                )
+            rows = res.get("data") or []
+            out = []
+            for row in rows:
+                item = dict(row)
+                item["source"] = row.get("original", "")
+                item["target"] = row.get("translated", "")
+                out.append(item)
+            return out
+
+        return self._wrap(_list, lock=False)
+
+    def toggle_plugin(self, name: str, enabled: bool = True):
+        """Alias usado pela UI para ativar/desativar um plugin."""
+        if enabled:
+            return self.enable_plugin(name)
+        return self.disable_plugin(name)
+
+    def remove_plugin(self, name: str):
+        """Alias usado pela UI para desinstalar um plugin."""
+        return self.uninstall_plugin(name)
+
+    def start_update_download(self):
+        """Alias usado pela UI para baixar a atualização em segundo plano."""
+        res = self.download_update()
+        if isinstance(res, dict) and res.get("ok"):
+            return {"ok": True, "data": {"started": True}}
+        return res
+
+    def exit_app(self):
+        """Alias usado pela UI para fechar o aplicativo."""
+        return self.quit_app()
 
     # ===================================================
 
