@@ -1334,6 +1334,7 @@ class AIModelManager:
         allow_patterns: Optional[List[str]] = None,
         revision: Optional[str] = None,
         expected_hashes: Optional[Dict[str, str]] = None,
+        force: bool = False,
     ) -> Dict:
         """
         Executa o fluxo completo de instalação de um modelo de forma transacional:
@@ -1372,8 +1373,10 @@ class AIModelManager:
         else:
             final_dir = self.models_dir / entry.filename
 
-        # Se já existe e é válido, não reinstala (preserva instalação anterior)
-        if final_dir.exists() and (final_dir / "model.bin").exists():
+        # Se já existe e é válido, não reinstala (preserva instalação anterior),
+        # exceto quando force=True (usado por "Atualizar modelo": baixa a
+        # revisão mais recente e substitui de forma transacional com backup).
+        if not force and final_dir.exists() and (final_dir / "model.bin").exists():
             existing_validation = self.validate_model(str(final_dir))
             if existing_validation["ok"]:
                 return {
@@ -1595,6 +1598,62 @@ class AIModelManager:
     def _custom_key(repo_id: str) -> str:
         """Chave estável para um repo_id (normaliza para lowercase)."""
         return repo_id.strip().lower()
+
+    def register_installed_model(
+        self,
+        repo_id: str,
+        local_path: str,
+        commit_hash: Optional[str] = None,
+        revision: Optional[str] = None,
+    ) -> None:
+        """Registra um modelo instalado (catálogo ou custom) em qualquer pasta.
+
+        Permite que "Atualizar modelo" e "Remover modelo" localizem o
+        repositório de origem mesmo quando o modelo foi instalado fora de
+        models_dir, e também mantém modelos do catálogo instalados em pasta
+        custom rastreáveis após reiniciar o app.
+        """
+        repo_id = (repo_id or "").strip()
+        local_path = (local_path or "").strip()
+        if not repo_id or not local_path:
+            return
+        self._load_custom_models()
+        self._custom_models[self._custom_key(repo_id)] = {
+            "repo_id": repo_id,
+            "local_path": local_path,
+            "installed": True,
+            "commit_hash": commit_hash,
+            "revision": revision,
+            "installed_at": time.time(),
+        }
+        self._save_custom_models()
+
+    def unregister_installed_model(self, repo_id: str) -> None:
+        """Remove o registro de um modelo instalado (sem apagar arquivos)."""
+        repo_id = (repo_id or "").strip()
+        if not repo_id:
+            return
+        self._load_custom_models()
+        if self._custom_models.pop(self._custom_key(repo_id), None) is not None:
+            self._save_custom_models()
+
+    def unregister_installed_model_by_path(self, local_path: str) -> None:
+        """Remove do registro qualquer entrada que aponte para local_path."""
+        self._load_custom_models()
+        target = str(Path(local_path).resolve()).lower() if local_path else ""
+        if not target:
+            return
+        changed = False
+        for key, entry in list(self._custom_models.items()):
+            try:
+                p = str(Path(entry.get("local_path", "")).resolve()).lower()
+            except Exception:
+                p = str(entry.get("local_path", "")).lower()
+            if p == target:
+                self._custom_models.pop(key, None)
+                changed = True
+        if changed:
+            self._save_custom_models()
 
     def _infer_repo_from_hf_url(self, url: str) -> Optional[str]:
         """
@@ -1973,12 +2032,15 @@ class AIModelManager:
         allow_patterns: Optional[List[str]] = None,
         revision: Optional[str] = None,
         expected_hashes: Optional[Dict[str, str]] = None,
+        force: bool = False,
     ) -> Dict:
         """
         Instala um modelo de um repo_id arbitrário do Hugging Face com fluxo
         completo: download → conversão → validação → registro no custom_models.json.
 
         Não faz download automático; só executa quando o usuário solicita.
+        Com force=True (Atualizar modelo), baixa novamente a revisão mais
+        recente e substitui a instalação existente com backup/rollback.
         """
         repo_id = self.resolve_custom_repo_id(repo_id) or repo_id
         if not repo_id or "/" not in repo_id:
@@ -1991,7 +2053,8 @@ class AIModelManager:
         final_dir.mkdir(parents=True, exist_ok=True)
 
         # Se já existe instalação válida neste caminho, não reinstala
-        if final_dir.exists() and (final_dir / "model.bin").exists():
+        # (exceto com force=True, usado por "Atualizar modelo").
+        if not force and final_dir.exists() and (final_dir / "model.bin").exists():
             existing_validation = self.validate_model(str(final_dir))
             if existing_validation["ok"]:
                 self._load_custom_models()
