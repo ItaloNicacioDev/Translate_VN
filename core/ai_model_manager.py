@@ -718,7 +718,10 @@ class AIModelManager:
             else self.DEFAULT_ALLOW_PATTERNS
         )
         matched = [f for f in all_files if self._matches_patterns(f, patterns)]
-        if not matched:
+        has_weights = any(
+            str(f).lower().endswith("pytorch_model.bin") for f in matched
+        )
+        if not matched or (allow_patterns is None and not has_weights):
             return {
                 "ok": False,
                 "error": self._incompatibility_message(repo_id, all_files, patterns),
