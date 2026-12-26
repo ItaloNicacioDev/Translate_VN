@@ -1989,8 +1989,17 @@ class Api:
                     return m
         return None
 
-    def _make_local_progress_cb(self, model_id: str):
-        last = {"time": 0.0, "pct": -1}
+    def _make_local_progress_cbs(self, model_id: str):
+        """Cria callbacks de progresso (bytes) e de estágio (texto) para a UI."""
+        state = {"time": 0.0, "pct": 0}
+
+        def _push_progress(pct, status, done=False):
+            self._push("onLocalModelProgress", {
+                "percent": int(pct),
+                "status": status,
+                "model_id": model_id,
+                "done": bool(done),
+            })
 
         def _cb(downloaded, total):
             try:
@@ -2000,19 +2009,18 @@ class Api:
                 return
             if total <= 0:
                 return
-            pct = max(0, min(99, int(downloaded * 100 / total)))
+            pct = max(1, min(99, int(downloaded * 100 / total)))
             now = time.time()
-            if pct != last["pct"] and (now - last["time"] >= 0.25 or pct >= 99):
-                last["pct"] = pct
-                last["time"] = now
-                self._push("onLocalModelProgress", {
-                    "percent": pct,
-                    "status": "Baixando modelo...",
-                    "model_id": model_id,
-                    "done": False,
-                })
+            if pct != state["pct"] and (now - state["time"] >= 0.25 or pct >= 99):
+                state["pct"] = pct
+                state["time"] = now
+                _push_progress(pct, "Baixando modelo...")
 
-        return _cb
+        def _status(message):
+            pct = max(1, min(99, int(state["pct"] or 1)))
+            _push_progress(pct, str(message))
+
+        return _cb, _status
 
     def _install_local_model_impl(
         self,
@@ -2051,7 +2059,8 @@ class Api:
                     self._local_models_dir() / self._safe_model_folder(repo_id)
                 )
 
-        progress_cb = self._make_local_progress_cb(model_id)
+        progress_cb, status_cb = self._make_local_progress_cbs(model_id)
+        status_cb("Preparando instalação do modelo...")
 
         if entry is not None:
             result = manager.install_model_complete(
@@ -2059,6 +2068,7 @@ class Api:
                 target_dir_override=(resolved_target or None),
                 progress_callback=progress_cb,
                 force=force,
+                status_callback=status_cb,
             )
             installed_path = (
                 result.get("model_path")
@@ -2071,6 +2081,7 @@ class Api:
                 resolved_target,
                 progress_callback=progress_cb,
                 force=force,
+                status_callback=status_cb,
             )
             installed_path = result.get("model_path") or resolved_target
 
