@@ -792,21 +792,20 @@
         </div>
       </div>
 
-      <div class="settings-card" id="aiLocalPathCard" style="margin-bottom:16px;display:none;">
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalModelCard">
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Modelo ativo</p>
+          <div id="aiLocalModelInfo" style="font-size:12px;color:var(--text-muted);">Nenhum modelo instalado.</div>
+        </div>
         <div style="margin-bottom:8px;">
-          <p class="field-label">Pasta de instalação do modelo</p>
+          <p class="field-label">Pasta do modelo ativo</p>
           <div class="field-row">
-            <input type="text" id="aiLocalModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" readonly style="flex:1;">
+            <input type="text" id="aiLocalModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" style="flex:1;">
             <button type="button" class="btn" onclick="pickModelFolder()">Escolher pasta</button>
+            <button type="button" class="btn" onclick="useTypedModelPath()">Usar esta pasta</button>
           </div>
           <div id="aiLocalDrivesList" style="margin-top:8px;font-size:11px;color:var(--text-muted);"></div>
-        </div>
-      </div>
-
-      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalModelCard">
-        <div style="margin-bottom:8px;">
-          <p class="field-label">Modelo instalado</p>
-          <div id="aiLocalModelInfo" style="font-size:12px;color:var(--text-muted);"></div>
+          <p class="field-hint">Você pode apontar para um modelo CTranslate2 já convertido em qualquer disco ou baixar um novo modelo na lista abaixo.</p>
         </div>
         <div style="margin-bottom:8px;">
           <p class="field-label">Progresso do download</p>
@@ -816,11 +815,48 @@
           <span id="aiLocalDownloadStatus" style="font-size:11px;color:var(--text-faint);">Pronto.</span>
         </div>
         <div class="cta-row" style="gap:8px;">
-          <button class="btn primary" onclick="installLocalModel()" id="btnInstallLocalModel">Baixar modelo</button>
-          <button class="btn" onclick="updateLocalModel()" id="btnUpdateLocalModel">Atualizar modelo</button>
-          <button class="btn" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModelFromUI()">Remover modelo</button>
+          <button class="btn" onclick="updateLocalModel('', '')" id="btnUpdateLocalModel">Atualizar modelo ativo</button>
+          <button class="btn" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModel('', '')" id="btnRemoveLocalModel">Remover modelo ativo</button>
         </div>
         <div id="aiLocalActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalInstalledCard">
+        <div class="switch-row" style="margin-bottom:10px;">
+          <div>
+            <p class="row-title">Modelos instalados</p>
+            <p class="row-desc" style="margin-bottom:0;">Escolha qual modelo a IA Local deve usar, atualize ou remova modelos já baixados.</p>
+          </div>
+          <button class="btn btn-small" onclick="loadAILocalConfig()">Atualizar lista</button>
+        </div>
+        <div id="aiLocalInstalledList" style="font-size:12px;color:var(--text-muted);">
+          <p class="plugin-empty">Carregando modelos instalados...</p>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalAvailableCard">
+        <p class="row-title">Procurar e baixar modelos</p>
+        <p class="row-desc">Pesquise modelos de tradução no Hugging Face Hub e baixe outra opção sem sair desta tela. Prefira modelos da família M2M100.</p>
+        <div class="field-row" style="margin-bottom:10px;">
+          <input type="text" id="aiLocalSearchInput" class="field-input" placeholder="Ex: m2m100, nllb, opus-mt..." onkeydown="if(event.key==='Enter'){searchAvailableModels();}">
+          <button class="btn" onclick="searchAvailableModels()" id="btnSearchLocalModels">Procurar modelos</button>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Pasta de destino para novos downloads</p>
+          <div class="field-row">
+            <input type="text" id="aiLocalInstallDestInput" class="field-input" placeholder="Ex: D:\AI\Models" style="flex:1;" oninput="state.localInstallDestTouched=true;">
+            <button type="button" class="btn" onclick="pickInstallFolder()">Escolher pasta</button>
+          </div>
+          <p class="field-hint">Cada modelo é baixado em uma subpasta própria dentro desta pasta (ex.: facebook_m2m100_418M). O modelo baixado passa a ser o ativo.</p>
+        </div>
+        <p class="field-label" style="margin-top:12px;">Modelos recomendados (catálogo)</p>
+        <div id="aiLocalCatalogList" style="margin-bottom:12px;font-size:12px;color:var(--text-muted);">
+          <p class="plugin-empty">Carregando catálogo...</p>
+        </div>
+        <p class="field-label">Resultados da busca no Hugging Face</p>
+        <div id="aiLocalHfResults" style="font-size:12px;color:var(--text-muted);">
+          <div style="color:var(--text-faint);">Clique em "Procurar modelos" para listar modelos disponíveis no Hugging Face.</div>
+        </div>
       </div>
 
       <div class="settings-card" style="margin-bottom:16px;" id="aiLocalConfigCard">
