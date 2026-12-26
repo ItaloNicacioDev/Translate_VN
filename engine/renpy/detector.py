@@ -19,43 +19,89 @@ class RenPyDetector(BaseEngine):
 
         self.logger = Logger()
 
+    @staticmethod
+    def _looks_like_game_content(folder: Path) -> bool:
+        """Heurística: a pasta tem cara de pasta de conteúdo Ren'Py.
+
+        Aceita tanto a pasta 'game' (mesmo que renomeada) quanto uma
+        pasta que contenha scripts/arquivos do jogo. Assim o usuário
+        pode selecionar diretamente a pasta do jogo que está vendo
+        no Explorer, sem precisar "entrar" em uma subpasta específica.
+        """
+        try:
+            if not folder.is_dir():
+                return False
+            for pattern in ("*.rpy", "*.rpyc", "*.rpa"):
+                if any(folder.glob(pattern)):
+                    return True
+            for marker in ("tl", "cache"):
+                if (folder / marker).is_dir():
+                    return True
+            if (folder / "images").is_dir() and (folder / "audio").is_dir():
+                return True
+        except Exception:
+            return False
+        return False
+
     def detect(self, game_path: str) -> dict:
 
-        game_path = Path(game_path)
+        selected = Path(game_path)
 
-        if not game_path.exists():
+        if not selected.exists():
             raise FileNotFoundError("Pasta do jogo não encontrada.")
 
-        game_folder = game_path / "game"
+        if selected.is_file():
+            selected = selected.parent
 
-        if not game_folder.exists():
+        root_path = None
+        game_folder = None
 
-            # O usuário pode ter selecionado diretamente a pasta
-            # 'game' (em vez da pasta raiz do jogo, que é a que
-            # contém 'game' dentro). Nesse caso, `game_path/"game"`
-            # nunca vai existir (seria .../game/game). Detectamos
-            # esse caso: se o próprio caminho selecionado se chama
-            # "game" e tem cara de pasta de jogo Ren'Py (contém
-            # scripts .rpy/.rpyc ou o padrão de pasta "images"/
-            # "audio"), usamos ele mesmo como game_folder e subimos
-            # um nível para achar a pasta raiz.
-            if game_path.name.lower() == "game" and (
-                any(game_path.glob("*.rpy"))
-                or any(game_path.glob("*.rpyc"))
-                or any(game_path.rglob("*.rpy"))
-                or any(game_path.rglob("*.rpyc"))
-            ):
+        if (selected / "game").is_dir():
+            # Caso clássico: o usuário selecionou a pasta do jogo
+            # (pasta raiz, que contém a pasta "game" dentro).
+            root_path = selected
+            game_folder = selected / "game"
 
-                game_folder = game_path
-                game_path = game_path.parent
+        elif self._looks_like_game_content(selected):
+            # O usuário selecionou diretamente a pasta de conteúdo do
+            # jogo (normalmente chamada "game", mas aceitamos qualquer
+            # nome que tenha cara de conteúdo Ren'Py). A raiz do jogo
+            # é a pasta acima.
+            root_path = selected.parent
+            game_folder = selected
 
+        else:
+            # Fallback: o usuário pode ter selecionado a pasta que
+            # contém a pasta do jogo. Procura um único candidato
+            # plausível imediatamente dentro dela.
+            candidates = []
+            try:
+                for child in selected.iterdir():
+                    if not child.is_dir():
+                        continue
+                    if (child / "game").is_dir() or self._looks_like_game_content(child):
+                        candidates.append(child)
+            except Exception:
+                candidates = []
+
+            if len(candidates) == 1:
+                candidate = candidates[0]
+                if (candidate / "game").is_dir():
+                    root_path = candidate
+                    game_folder = candidate / "game"
+                else:
+                    root_path = candidate.parent
+                    game_folder = candidate
             else:
-
                 raise FileNotFoundError(
-                    "A pasta 'game' não foi encontrada. Selecione a "
-                    "pasta RAIZ do jogo (a que contém a pasta "
-                    "'game' dentro), não a pasta 'game' em si."
+                    "Não foi possível detectar um jogo Ren'Py em "
+                    f"'{selected}'. Selecione a pasta do jogo (a que "
+                    "contém a pasta 'game' ou os arquivos do jogo, "
+                    "como .rpy, .rpyc ou .rpa)."
                 )
+
+        game_path = root_path
+        game_folder = game_folder
 
         info = {
 
