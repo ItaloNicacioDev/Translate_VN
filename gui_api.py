@@ -1646,6 +1646,12 @@ class Api:
         if engine_id == "local":
             local_cfg = config.get("local_ai", {}) or {}
             engine_config.update(local_cfg)
+            engine_config["enabled"] = bool(
+                config.get("local_ai_enabled", engine_config.get("enabled", False))
+            )
+            local_path = (config.get("local_model_path", "") or "").strip()
+            if local_path:
+                engine_config["custom_model_path"] = local_path
 
         if engine_id == "groq":
             groq_cfg = config.get("groq_api", {}) or {}
@@ -2140,9 +2146,9 @@ class Api:
         """
         def _update():
             search_path = (path or "").strip()
-            model_id = (model_id or "").strip()
-            entry = self._find_installed_local_entry(model_id, search_path)
-            if entry is None and not model_id and not search_path:
+            mid = (model_id or "").strip()
+            entry = self._find_installed_local_entry(mid, search_path)
+            if entry is None and not mid and not search_path:
                 entry = self._find_installed_local_entry(
                     "", (self.project_manager.config.get("local_model_path", "") or "")
                 )
@@ -2176,20 +2182,20 @@ class Api:
         Aceita model_id do catálogo, repo_id custom OU o caminho (path) da pasta.
         """
         def _remove():
-            model_id = (model_id or "").strip()
-            path = (path or "").strip()
+            mid = (model_id or "").strip()
+            req_path = (path or "").strip()
             config = self.project_manager.config
             cfg_path = (config.get("local_model_path", "") or "").strip()
 
-            if not model_id and not path:
+            if not mid and not req_path:
                 if cfg_path and self.model_manager.validate_model(cfg_path)["ok"]:
-                    path = cfg_path
+                    req_path = cfg_path
                 else:
                     local_ai = config.get("local_ai", {}) or {}
-                    model_id = local_ai.get("model_id", "m2m100_418m_int8")
+                    mid = local_ai.get("model_id", "m2m100_418m_int8")
 
-            if path:
-                p = Path(path)
+            if req_path:
+                p = Path(req_path)
                 if not p.exists():
                     self.model_manager.unregister_installed_model_by_path(str(p))
                     if cfg_path and self._same_path(cfg_path, str(p)):
@@ -2240,11 +2246,11 @@ class Api:
                         "enabled": bool(config.get("local_ai_enabled", False)),
                         "custom_model_path": None,
                     })
-                return {"removed": True, "model_id": model_id, "path": str(resolved)}
+                return {"removed": True, "model_id": mid, "path": str(resolved)}
 
-            if model_id in self.model_manager.CATALOG:
-                mp = self.model_manager.model_path(model_id)
-                result = self.model_manager.remove_model(model_id)
+            if mid in self.model_manager.CATALOG:
+                mp = self.model_manager.model_path(mid)
+                result = self.model_manager.remove_model(mid)
                 if not result["ok"]:
                     raise RuntimeError(result["error"])
                 if mp:
@@ -2252,17 +2258,21 @@ class Api:
                 if cfg_path and mp and self._same_path(cfg_path, str(mp)):
                     config.update({"local_model_path": ""})
                     self.ai_local.set_custom_model_path(None)
-                return {"removed": True, "model_id": model_id}
+                return {"removed": True, "model_id": mid}
 
-            repo_id = self.model_manager.resolve_custom_repo_id(model_id) or model_id
+            repo_id = self.model_manager.resolve_custom_repo_id(mid) or mid
             reg = self.model_manager.get_custom_model(repo_id)
+            if reg is None and repo_id not in self.model_manager.CATALOG:
+                raise RuntimeError(
+                    "Nenhum modelo instalado encontrado para remover."
+                )
             result = self.model_manager.remove_custom_model(repo_id)
             if not result["ok"]:
                 raise RuntimeError(result["error"])
             if reg and reg.get("local_path") and cfg_path and self._same_path(cfg_path, reg["local_path"]):
                 config.update({"local_model_path": ""})
                 self.ai_local.set_custom_model_path(None)
-            return {"removed": True, "model_id": model_id, "repo_id": repo_id}
+            return {"removed": True, "model_id": mid, "repo_id": repo_id}
 
         return self._wrap(_remove, lock=False)
 
@@ -2324,37 +2334,37 @@ class Api:
     def save_local_ai_config(self, settings: dict):
         """Salva e aplica as configurações da IA Local (habilitado, modelo, lote, idiomas)."""
         def _save():
-            settings = settings if isinstance(settings, dict) else {}
+            data = settings if isinstance(settings, dict) else {}
             config = self.project_manager.config
             local_ai = dict(config.get("local_ai", {}) or {})
 
-            if settings.get("model_id"):
-                local_ai["model_id"] = settings["model_id"]
-            if "device" in settings:
-                dev = str(settings.get("device") or "cpu").lower()
+            if data.get("model_id"):
+                local_ai["model_id"] = data["model_id"]
+            if "device" in data:
+                dev = str(data.get("device") or "cpu").lower()
                 local_ai["device"] = "cuda" if dev in ("cuda", "gpu") else "cpu"
-            if settings.get("compute_type"):
-                local_ai["compute_type"] = settings["compute_type"]
-            if "batch_size" in settings:
+            if data.get("compute_type"):
+                local_ai["compute_type"] = data["compute_type"]
+            if "batch_size" in data:
                 try:
-                    local_ai["batch_size"] = max(1, min(64, int(settings["batch_size"])))
+                    local_ai["batch_size"] = max(1, min(64, int(data["batch_size"])))
                 except Exception:
                     pass
-            if "source_language" in settings or "source_lang" in settings:
+            if "source_language" in data or "source_lang" in data:
                 local_ai["source_language"] = (
-                    settings.get("source_language")
-                    or settings.get("source_lang")
+                    data.get("source_language")
+                    or data.get("source_lang")
                     or "auto"
                 )
-            if "target_language" in settings or "target_lang" in settings:
+            if "target_language" in data or "target_lang" in data:
                 local_ai["target_language"] = (
-                    settings.get("target_language")
-                    or settings.get("target_lang")
+                    data.get("target_language")
+                    or data.get("target_lang")
                     or "pt"
                 )
 
-            enabled = bool(settings.get("enabled", config.get("local_ai_enabled", False)))
-            model_path = settings.get("model_path", config.get("local_model_path", "")) or ""
+            enabled = bool(data.get("enabled", config.get("local_ai_enabled", False)))
+            model_path = data.get("model_path", config.get("local_model_path", "")) or ""
             model_path = str(model_path).strip()
             if model_path:
                 if not Path(model_path).exists():
@@ -2473,10 +2483,10 @@ class Api:
     def set_local_model_path(self, path: str):
         """Define o caminho da pasta do modelo ativo (qualquer disco)."""
         def _set():
-            path = (path or "").strip()
+            target_path = (path or "").strip()
             config = self.project_manager.config
 
-            if not path:
+            if not target_path:
                 old_path = (config.get("local_model_path", "") or "").strip()
                 config.update({"local_model_path": ""})
                 if old_path:
@@ -2490,32 +2500,32 @@ class Api:
                 })
                 return {"path": "", "valid": False, "error": "Caminho vazio."}
 
-            validation = self.model_manager.validate_model(path)
+            validation = self.model_manager.validate_model(target_path)
             if not validation.get("ok"):
                 return {
-                    "path": path,
+                    "path": target_path,
                     "valid": False,
                     "error": validation.get("error"),
                 }
 
-            entry = self._find_installed_local_entry("", path)
+            entry = self._find_installed_local_entry("", target_path)
             local_ai = dict(config.get("local_ai", {}) or {})
             if entry and entry.get("model_id"):
                 local_ai["model_id"] = entry["model_id"]
             old_path = (config.get("local_model_path", "") or "").strip()
             config.update({
-                "local_model_path": path,
+                "local_model_path": target_path,
                 "local_ai": local_ai,
             })
-            if old_path != path:
+            if old_path != target_path:
                 self.ai_local.unload()
             self.ai_local.set_config({
                 **local_ai,
                 "enabled": bool(config.get("local_ai_enabled", False)),
-                "custom_model_path": path,
+                "custom_model_path": target_path,
             })
             return {
-                "path": path,
+                "path": target_path,
                 "valid": True,
                 "error": None,
             }
