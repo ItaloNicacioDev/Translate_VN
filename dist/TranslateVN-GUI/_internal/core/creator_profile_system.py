@@ -117,7 +117,7 @@ class CreatorProfileSystem:
                 "error": None,
                 "action": "matched",
                 "profile": profile,
-                "adaptation": adaptation["adaptation"],
+                "adaptation": adaptation,
                 "confidence": confidence,
                 "message": (
                     f"Perfil de criador encontrado: {profile['profile_name']}. "
