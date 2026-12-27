@@ -41,7 +41,10 @@ class CreatorProfileMatcher:
     }
 
     # Limiar mínimo para considerar um match válido.
-    DEFAULT_CONFIDENCE_THRESHOLD = 0.75
+    # 0.75 era muito conservador: jogos diferentes do mesmo criador
+    # podem ter nomes de .rpy e pastas diferentes, fazendo o score
+    # ficar abaixo do limiar mesmo sendo o mesmo criador.
+    DEFAULT_CONFIDENCE_THRESHOLD = 0.60
 
     # Estruturas genéricas do Ren'Py que NÃO devem gerar match por si
     # sós (demasiado comuns para serem assinatura de criador).
