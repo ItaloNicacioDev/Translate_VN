@@ -882,7 +882,7 @@ class Api:
                 elapsed = time.time() - start_time
                 remaining_texts = total - success_count
                 eta_seconds = None
-                if success_count >= 5 and elapsed > 1:
+                if elapsed > 1 and success_count > 0:
                     rate = success_count / elapsed
                     eta_seconds = remaining_texts / rate if rate > 0 else None
                 if progress_callback is not None:

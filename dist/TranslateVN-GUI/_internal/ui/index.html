@@ -1075,6 +1075,7 @@
         <button class="side-btn" onclick="runAction('extrair', this)"><span class="dot"></span><span data-i18n="side_extract">Extrair arquivos</span></button>
         <button class="side-btn" onclick="runAction('ler', this)"><span class="dot"></span><span data-i18n="side_read">Ler diálogos (indexar)</span></button>
         <button class="side-btn" onclick="runAction('traduzir', this)"><span class="dot"></span><span data-i18n="side_translate">Traduzir automaticamente</span></button>
+        <button class="side-btn danger-action" onclick="cancelTranslation()" id="btnCancelTranslate" style="display:none;" data-i18n="cancel_translate_btn">Cancelar</button>
         <button class="side-btn" onclick="runAction('revisar', this)"><span class="dot"></span><span data-i18n="side_review">Revisar / editar diálogos</span></button>
         <button class="side-btn" onclick="runAction('gerar', this)"><span class="dot"></span><span data-i18n="side_generate">Gerar pacote de tradução</span></button>
         <button class="side-btn" onclick="runAction('aplicar', this)"><span class="dot"></span><span data-i18n="side_apply">Aplicar tradução</span></button>
@@ -1507,6 +1508,20 @@
     $('progressFill').style.width = pct + '%';
     if(p.eta !== undefined && p.eta !== null) $('timerValue').textContent = p.eta;
   };
+  window.onTranslateProgress = function(p){
+    var pct = Math.max(0, Math.min(100, Number(p && p.success_count !== undefined ? p.success_count : 0) / Number(p && p.total ? p.total : 1) * 100));
+    $('progressFill').style.width = pct + '%';
+    $('btnCancelTranslate').style.display = 'inline-block';
+    var eta = p && p.eta_seconds !== undefined ? p.eta_seconds : null;
+    if(eta !== null && eta > 0){
+      var m = Math.floor(eta/60), s = Math.floor(eta%60);
+      $('timerValue').textContent = String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+    } else if(p && p.success_count === 0){
+      $('timerValue').textContent = tr('eta_calculating');
+    }
+    $('progressFill').setAttribute('data-done', p && p.success_count ? p.success_count : 0);
+    $('progressFill').setAttribute('data-total', p && p.total ? p.total : 0);
+  };
   window.onUpdateProgress = function(p){
     var pct = Math.round(Number(p && p.percent !== undefined ? p.percent : p) || 0);
     $('updateProgressFill').style.width = pct + '%';
@@ -1760,12 +1775,29 @@
     if(key === 'remover' && !confirm('Remover a tradução aplicada ao jogo?')) return;
     showLogView(true);
     appendLogLine('▶ ' + key + '...');
+    if(key === 'traduzir'){
+      $('btnCancelTranslate').style.display = 'inline-block';
+      $('progressFill').style.width = '0%';
+      $('timerValue').textContent = tr('eta_calculating');
+    }
     startIndeterminateTimer();
     var r = await callApi('run_action', key, state.currentProjectName, { backup: state.autoBackup });
     stopIndeterminateTimer();
+    $('btnCancelTranslate').style.display = 'none';
     if(r !== null) appendLogLine('✔ ' + key + ' ' + tr('timer_done').toLowerCase() + '.');
     else appendLogLine('✖ ' + key + ' falhou ou o backend não respondeu.', 'error');
     if(key === 'detectar' || key === 'ler') loadProjects();
+  }
+
+  async function cancelTranslation(){
+    var r = await callApi('cancel_translation');
+    if(r !== null){
+      appendLogLine('✖ Tradução sendo cancelada...', 'warn');
+      $('btnCancelTranslate').style.display = 'none';
+      stopIndeterminateTimer();
+    } else {
+      appendLogLine('✖ Não foi possível cancelar a tradução.', 'error');
+    }
   }
 
   /* ---------- Memória de tradução ---------- */

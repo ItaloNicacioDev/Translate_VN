@@ -186,6 +186,9 @@ class RenPyDetector(BaseEngine):
         # Idioma de origem: lê config.language de options.rpy/gui.rpy, se existir.
         info["source_language"] = self.detect_source_language(game_folder)
 
+        # Nome do autor: lê define author = "..." de options.rpy/gui.rpy, se existir.
+        info["author"] = self.detect_author(game_folder)
+
         # Quais traduções nativas o jogo já traz em game/tl/.
         info["tl_languages"] = self.list_tl_languages(game_folder)
 
@@ -273,6 +276,38 @@ class RenPyDetector(BaseEngine):
                 match = lang_regex.search(text)
                 if match:
                     return match.group(1).lower()
+            except Exception:
+                continue
+
+        return None
+
+    def detect_author(self, game_folder: str | Path) -> str | None:
+        """Tenta descobrir o nome do AUTOR do jogo lendo define author =
+        em options.rpy e gui.rpy (padrão Ren'Py).
+
+        Retorna o nome do autor (ex: "LabiosSalvajes") ou None se não
+        conseguir determinar.
+        """
+
+        game_folder = Path(game_folder)
+        candidates = [
+            game_folder / "options.rpy",
+            game_folder / "gui.rpy",
+        ]
+
+        author_regex = re.compile(
+            r"""define\s+author\s*=\s*["']([^"']+)["']""",
+            re.IGNORECASE,
+        )
+
+        for file in candidates:
+            if not file.exists():
+                continue
+            try:
+                text = file.read_text(encoding="utf-8", errors="ignore")
+                match = author_regex.search(text)
+                if match:
+                    return match.group(1).strip()
             except Exception:
                 continue
 

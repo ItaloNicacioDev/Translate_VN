@@ -95,10 +95,16 @@ class CreatorProfileGenerator:
             )
             profile_id = self._stable_id(fingerprint)
 
-            # Nome do perfil
+            # Nome do perfil: usa o autor do jogo (define author = "..." em
+            # options.rpy) quando disponível, senão cai de volta para o nome
+            # da obra.
+            author = (game_info.get("author") or "").strip()
             source_game = Path(game_path).name if game_path else "desconhecido"
             if not profile_name:
-                profile_name = f"Criador - {source_game}"
+                if author:
+                    profile_name = author
+                else:
+                    profile_name = f"Criador - {source_game}"
 
             # Estrutura de tradução detectada
             translation_structure = self._analyze_translation_structure(
