@@ -941,8 +941,25 @@ class AIModelManager:
                 "source_integrity_verified": False,
             }
 
-        total_files = len(files_to_download)
-        downloaded_files = 0
+        # Calcula o tamanho total de todos os arquivos ANTES de baixar,
+        # para reportar um progresso acumulado e monotônico (0% a 100%)
+        # independente da quantidade ou ordem dos arquivos.
+        total_bytes = 0
+        file_sizes = {}
+        for filename in files_to_download:
+            try:
+                head = requests.head(
+                    f"https://huggingface.co/{entry.repo_id}/resolve/{revision or 'main'}/{filename}",
+                    timeout=(15, 30),
+                    allow_redirects=True,
+                )
+                size = int(head.headers.get("content-length", 0) or 0)
+            except Exception:
+                size = 0
+            file_sizes[filename] = size
+            total_bytes += size
+
+        bytes_downloaded = 0
 
         try:
             for idx, filename in enumerate(files_to_download):
@@ -991,12 +1008,10 @@ class AIModelManager:
                                 }
                             if chunk:
                                 f.write(chunk)
-                                if progress_callback:
+                                bytes_downloaded += len(chunk)
+                                if progress_callback and total_bytes > 0:
                                     try:
-                                        progress_callback(
-                                            f.tell(),
-                                            int(file_resp.headers.get("content-length", 0)),
-                                        )
+                                        progress_callback(bytes_downloaded, total_bytes)
                                     except Exception:
                                         pass
                 except Exception as exc:
@@ -1008,12 +1023,6 @@ class AIModelManager:
                         "error": f"Falha ao baixar arquivo '{filename}': {exc}",
                         "source_integrity_verified": False,
                     }
-
-                downloaded_files = idx + 1
-                # Atualiza progresso baseado em quantidade de arquivos
-                if total_files > 0:
-                    progress_ratio = downloaded_files / total_files
-                    _hf_progress(int(progress_ratio * 1000), 1000)
 
                 # Verifica cancelamento DEPOIS de cada arquivo
                 if ev.is_set():
@@ -2041,8 +2050,25 @@ class AIModelManager:
                 "source_integrity_verified": False,
             }
 
-        total_files = len(files_to_download)
-        downloaded_files = 0
+        # Calcula o tamanho total de todos os arquivos ANTES de baixar,
+        # para reportar um progresso acumulado e monotônico (0% a 100%)
+        # independente da quantidade ou ordem dos arquivos.
+        total_bytes = 0
+        file_sizes = {}
+        for filename in files_to_download:
+            try:
+                head = requests.head(
+                    f"https://huggingface.co/{repo_id}/resolve/{revision or 'main'}/{filename}",
+                    timeout=(15, 30),
+                    allow_redirects=True,
+                )
+                size = int(head.headers.get("content-length", 0) or 0)
+            except Exception:
+                size = 0
+            file_sizes[filename] = size
+            total_bytes += size
+
+        bytes_downloaded = 0
 
         try:
             for idx, filename in enumerate(files_to_download):
@@ -2089,12 +2115,10 @@ class AIModelManager:
                                 }
                             if chunk:
                                 f.write(chunk)
-                                if progress_callback:
+                                bytes_downloaded += len(chunk)
+                                if progress_callback and total_bytes > 0:
                                     try:
-                                        progress_callback(
-                                            f.tell(),
-                                            int(file_resp.headers.get("content-length", 0)),
-                                        )
+                                        progress_callback(bytes_downloaded, total_bytes)
                                     except Exception:
                                         pass
                 except Exception as exc:
@@ -2106,11 +2130,6 @@ class AIModelManager:
                         "error": f"Falha ao baixar arquivo '{filename}': {exc}",
                         "source_integrity_verified": False,
                     }
-
-                downloaded_files = idx + 1
-                if total_files > 0:
-                    progress_ratio = downloaded_files / total_files
-                    _hf_progress(int(progress_ratio * 1000), 1000)
 
                 if ev.is_set():
                     self.logger.warning(f"Download cancelado após o arquivo {filename}")
