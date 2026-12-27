@@ -2031,6 +2031,7 @@ class Api:
         model_id: str,
         target_path: str = "",
         force: bool = False,
+        allow_incompatible: bool = False,
     ) -> dict:
         """
         Implementação comum de instalação/atualização de modelo local.
@@ -2086,10 +2087,17 @@ class Api:
                 progress_callback=progress_cb,
                 force=force,
                 status_callback=status_cb,
+                allow_incompatible=allow_incompatible,
             )
             installed_path = result.get("model_path") or resolved_target
 
         if not result.get("ok"):
+            if result.get("incompatible"):
+                # Avisa a UI que o formato é incompatível; ela decide se prossegue.
+                return {
+                    "incompatible": True,
+                    "warning": result.get("error") or "Formato de modelo incompatível.",
+                }
             raise RuntimeError(result.get("error") or "Falha ao instalar o modelo.")
 
         installed_path = str(Path(installed_path))
@@ -2163,14 +2171,17 @@ class Api:
             return str(mp) if mp else ""
         return ""
 
-    def install_local_model(self, model_id: str = "", target_path: str = ""):
+    def install_local_model(self, model_id: str = "", target_path: str = "", allow_incompatible: bool = False):
         """
         Instala (baixa) um modelo local sob demanda do usuário.
         Não faz download automático.
+        Com allow_incompatible=True, não bloqueia repositórios cujo formato
+        não é conversível (ex.: GGUF); apenas avisa e prossegue por conta do usuário.
         """
         def _install():
             return self._install_local_model_impl(
-                model_id, target_path, force=False
+                model_id, target_path, force=False,
+                allow_incompatible=allow_incompatible
             )
 
         return self._wrap(_install, lock=False)

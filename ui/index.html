@@ -2151,7 +2151,7 @@
     if(!id) return;
     await installLocalModel(id, localModelTargetFor(id));
   }
-  async function installLocalModel(modelId, targetPath){
+  async function installLocalModel(modelId, targetPath, allowIncompatible=false){
     if(state.localModelBusy) return;
     modelId = String(modelId || '').trim();
     targetPath = String(targetPath || '').trim();
@@ -2165,17 +2165,33 @@
     }
     $('aiLocalDownloadProgress').style.width = '0%';
     setLocalModelBusy(true, 'Baixando ' + modelId + '...');
-    var r = await callApi('install_local_model', modelId, targetPath);
-    setLocalModelBusy(false);
-    if(r !== null){
-      $('aiLocalDownloadProgress').style.width = '100%';
-      $('aiLocalDownloadStatus').textContent = 'Concluído.';
-      showBanner('aiLocalActionBanner', ((r && r.updated) ? 'Modelo atualizado: ' : 'Modelo baixado e ativado: ') + ((r && r.name) || modelId));
-      await loadAILocalConfig();
-    } else {
+    var r = await callApi('install_local_model', modelId, targetPath, allowIncompatible);
+    if(r === null){
+      setLocalModelBusy(false);
       $('aiLocalDownloadStatus').textContent = 'Falhou.';
-      showBanner('aiLocalActionBanner', 'Falha ao baixar/instalar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+      return;
     }
+    if(r && r.incompatible === true){
+      setLocalModelBusy(false);
+      var ok = confirm(r.warning + '\n\nEste formato não é compatível com o motor CTranslate2 e não funcionará para tradução local.\n\nDeseja baixar mesmo assim?');
+      if(!ok){
+        $('aiLocalDownloadStatus').textContent = 'Cancelado.';
+        showBanner('aiLocalActionBanner', 'Download cancelado pelo usuário.', true);
+        return;
+      }
+      r = await callApi('install_local_model', modelId, targetPath, true);
+      if(r === null){
+        setLocalModelBusy(false);
+        $('aiLocalDownloadStatus').textContent = 'Falhou.';
+        showBanner('aiLocalActionBanner', 'Falha ao baixar/instalar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+        return;
+      }
+    }
+    setLocalModelBusy(false);
+    $('aiLocalDownloadProgress').style.width = '100%';
+    $('aiLocalDownloadStatus').textContent = 'Concluído.';
+    showBanner('aiLocalActionBanner', ((r && r.updated) ? 'Modelo atualizado: ' : 'Modelo baixado e ativado: ') + ((r && r.name) || modelId));
+    await loadAILocalConfig();
   }
   async function updateLocalModel(modelId, path){
     if(state.localModelBusy) return;

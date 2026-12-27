@@ -662,8 +662,14 @@ class AIModelManager:
         revision: Optional[str] = None,
         allow_patterns: Optional[List[str]] = None,
         status_callback=None,
+        allow_incompatible: bool = False,
     ) -> Dict:
-        """Verifica, antes de baixar, se o repositório tem arquivos conversíveis."""
+        """Verifica, antes de baixar, se o repositório tem arquivos conversíveis.
+
+        Quando allow_incompatible=True, repositórios incompatíveis (GGUF,
+        .safetensors-só, etc.) não bloqueiam: retornam ok=True com
+        incompatible=True e um warning, cabendo ao chamador decidir se prossegue.
+        """
         try:
             import requests
         except Exception:
@@ -721,10 +727,22 @@ class AIModelManager:
         has_weights = any(
             str(f).lower().endswith("pytorch_model.bin") for f in matched
         )
-        if not matched or (allow_patterns is None and not has_weights):
+        is_incompatible = not matched or (allow_patterns is None and not has_weights)
+        if is_incompatible:
+            msg = self._incompatibility_message(repo_id, all_files, patterns)
+            if allow_incompatible:
+                # Usuário autorizou: não bloqueia, apenas avisa.
+                return {
+                    "ok": True,
+                    "incompatible": True,
+                    "warning": msg,
+                    "all_files": all_files,
+                    "matched": matched,
+                }
             return {
                 "ok": False,
-                "error": self._incompatibility_message(repo_id, all_files, patterns),
+                "incompatible": True,
+                "error": msg,
                 "all_files": all_files,
             }
         return {"ok": True, "error": None, "all_files": all_files, "matched": matched}
@@ -2177,6 +2195,7 @@ class AIModelManager:
         expected_hashes: Optional[Dict[str, str]] = None,
         force: bool = False,
         status_callback: Optional[Callable[[str], None]] = None,
+        allow_incompatible: bool = False,
     ) -> Dict:
         """
         Instala um modelo de um repo_id arbitrário do Hugging Face com fluxo
@@ -2185,6 +2204,8 @@ class AIModelManager:
         Não faz download automático; só executa quando o usuário solicita.
         Com force=True (Atualizar modelo), baixa novamente a revisão mais
         recente e substitui a instalação existente com backup/rollback.
+        Com allow_incompatible=True, não bloqueia repositórios cujo formato
+        não é conversível (ex.: GGUF); apenas avisa e prossegue por conta do usuário.
         """
         repo_id = (self.resolve_custom_repo_id(repo_id) or repo_id or "").strip()
         if not repo_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", repo_id):
@@ -2221,21 +2242,31 @@ class AIModelManager:
                     "converted_model_validated": True,
                 }
 
-        # Preflight: rejeita cedo repositórios sem arquivos conversíveis
-        # (ex.: repositórios GGUF/llama.cpp ou só .safetensors), antes de
-        # criar diretórios temporários ou iniciar qualquer download.
+        # Preflight: verifica repositórios sem arquivos conversíveis
+        # (ex.: repositórios GGUF/llama.cpp ou só .safetensors). Quando
+        # allow_incompatible=True o usuário autorizou o download mesmo assim.
         preflight = self._preflight_custom_repo(
             repo_id,
             revision=revision,
             allow_patterns=allow_patterns,
             status_callback=status_callback,
+            allow_incompatible=allow_incompatible,
         )
         if not preflight.get("ok"):
             return {
                 "ok": False,
+                "incompatible": preflight.get("incompatible", False),
                 "error": preflight.get("error"),
                 "source_integrity_verified": False,
             }
+        if preflight.get("incompatible"):
+            self.logger.warning(
+                f"Instalando repositório incompatível (permitido pelo usuário): {repo_id}"
+            )
+            self._emit_status(
+                status_callback,
+                preflight.get("warning") or "Atenção: formato pode não ser compatível.",
+            )
 
         safe_repo = re.sub(
             r"[^A-Za-z0-9._-]+", "_", repo_id.replace("/", "_").replace("\\", "_")
