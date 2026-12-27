@@ -1095,9 +1095,10 @@
           </div>
           <div id="reviewWrap" style="display:none;flex-direction:column;flex:1;"></div>
         </div>
-        <div class="timer-chip">
+        <div class="timer-chip" id="timerChip" style="display:none;">
           <span class="eyebrow" data-i18n="timer_label">Tempo até a conclusão</span>
           <span id="timerValue">--:--</span>
+          <button class="btn ghost" id="btnCancelTranslateChip" onclick="cancelTranslation()" data-i18n="cancel_translate_btn">Cancelar</button>
         </div>
       </div>
     </div>
@@ -1509,9 +1510,12 @@
     if(p.eta !== undefined && p.eta !== null) $('timerValue').textContent = p.eta;
   };
   window.onTranslateProgress = function(p){
+    var timerChip = $('timerChip');
+    if(timerChip) timerChip.style.display = 'flex';
     var pct = Math.max(0, Math.min(100, Number(p && p.success_count !== undefined ? p.success_count : 0) / Number(p && p.total ? p.total : 1) * 100));
     $('progressFill').style.width = pct + '%';
-    $('btnCancelTranslate').style.display = 'inline-block';
+    var btn = $('btnCancelTranslateChip');
+    if(btn) btn.style.display = 'inline-block';
     var eta = p && p.eta_seconds !== undefined ? p.eta_seconds : null;
     if(eta !== null && eta > 0){
       var m = Math.floor(eta/60), s = Math.floor(eta%60);
@@ -1784,6 +1788,8 @@
     var r = await callApi('run_action', key, state.currentProjectName, { backup: state.autoBackup });
     stopIndeterminateTimer();
     $('btnCancelTranslate').style.display = 'none';
+    var timerChip = $('timerChip');
+    if(timerChip) timerChip.style.display = 'none';
     if(r !== null) appendLogLine('✔ ' + key + ' ' + tr('timer_done').toLowerCase() + '.');
     else appendLogLine('✖ ' + key + ' falhou ou o backend não respondeu.', 'error');
     if(key === 'detectar' || key === 'ler') loadProjects();
