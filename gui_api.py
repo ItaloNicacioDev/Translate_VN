@@ -3764,6 +3764,14 @@ class Api:
 
         return self._wrap(_list, lock=False)
 
+    def clear_translation_memory(self):
+        """Limpa toda a memória de tradução (útil se houver entradas ruins)."""
+        def _clear():
+            self.project_manager.clear_translation_memory()
+            return {"cleared": True}
+
+        return self._wrap(_clear, lock=False)
+
     def toggle_plugin(self, name: str, enabled: bool = True):
         """Alias usado pela UI para ativar/desativar um plugin."""
         if enabled:

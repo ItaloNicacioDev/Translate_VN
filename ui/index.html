@@ -1798,6 +1798,17 @@
     }).join('');
   }
 
+  async function clearTranslationMemory(){
+    if(!confirm('Tem certeza que deseja limpar toda a memória de tradução? Esta ação não pode ser desfeita.')) return;
+    var r = await callApi('clear_translation_memory');
+    if(r !== null){
+      showBanner('memoryActionBanner', 'Memória de tradução limpa.');
+      loadTranslationMemory();
+    } else {
+      showBanner('memoryActionBanner', 'Falha ao limpar a memória de tradução.', true);
+    }
+  }
+
   /* ---------- Revisão de diálogos ---------- */
   async function openReview(){
     showLogView(false);

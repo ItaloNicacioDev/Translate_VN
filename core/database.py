@@ -529,6 +529,10 @@ class Database:
                 updated_at=excluded.updated_at
         """, params)
 
+    def clear_translation_memory(self):
+        """Remove todas as entradas da memória de tradução."""
+        self.execute("DELETE FROM translation_memory")
+
     def get_translation_memory(
         self,
         original: str,

@@ -20,7 +20,7 @@
         "api_key_stored": true
     },
     "local_ai_enabled": true,
-    "local_model_path": "D:\\9Router\\testeIA",
+    "local_model_path": "E:\\BACKUP DAVINCI\\facebook_m2m100_418M",
     "translation_engine": "local",
     "translation_engine_settings": {
         "model_id": "m2m100_418m_int8",
@@ -30,7 +30,7 @@
         "source_language": "auto",
         "target_language": "pt",
         "enabled": true,
-        "custom_model_path": "D:\\9Router\\testeIA"
+        "custom_model_path": "E:\\BACKUP DAVINCI\\facebook_m2m100_418M"
     },
     "local_ai": {
         "model_id": "custom_path",
@@ -38,7 +38,8 @@
         "compute_type": "int8",
         "batch_size": 8,
         "source_language": "auto",
-        "target_language": "pt"
+        "target_language": "pt",
+        "custom_model_path": "E:\\BACKUP DAVINCI\\facebook_m2m100_418M"
     },
     "translation_cache_folder": "E:\\BACKUP DAVINCI"
 }

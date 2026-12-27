@@ -369,16 +369,21 @@ class LocalAIEngine(TranslationEngine):
         # Ele não faz parte do texto traduzido e precisa ser removido.
         # Filtra tokens completos do tipo __pt__ antes do decode.
         clean = [t for t in tokens if not re.fullmatch(r"__[A-Za-z_]+__", t)]
+        # Também remove peças quebradas do token de idioma alvo que escapam
+        # do filtro acima quando o sentencepiece divide __pt__ em partes
+        # menores (ex.: "_", "_pt", "__").
+        target = AIModelManager.to_m2m100_code(self._target_language) or ""
+        broken_target_tokens = {"_", f"_{target}", f"__{target}__", target}
+        if target:
+            clean = [t for t in clean if t not in broken_target_tokens]
         if kind == "sentencepiece":
             decoded = sp.decode(clean)
         else:
+            # Fallback whitespace: junta os tokens e depois limpa códigos
+            # de idioma alvo soltos que aparecem como palavras separadas.
             decoded = " ".join(clean)
         # Limpeza pós-decode: remove tokens de idioma alvo soltos que podem
-        # aparecer quando o sentencepiece divide __pt__ em peças menores
-        # (ex.: "_", "_pt", "__") que escapam do filtro acima. Remove
-        # ocorrências isoladas do código de idioma (ex.: "pt ", " pt ")
-        # bem como padrões repetidos de códigos de idioma.
-        target = AIModelManager.to_m2m100_code(self._target_language) or ""
+        # aparecer quando o sentencepiece divide __pt__ em peças menores.
         if target:
             # Remove tokens de idioma alvo soltos (com ou sem espaços)
             decoded = re.sub(

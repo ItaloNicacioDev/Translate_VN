@@ -431,6 +431,10 @@ class ProjectManager:
         """Salva várias traduções na memória com um único commit."""
         self.database.save_translation_memory_bulk(entries)
 
+    def clear_translation_memory(self):
+        """Remove todas as entradas da memória de tradução."""
+        self.database.clear_translation_memory()
+
     def get_translation_memory(
         self,
         original: str,
