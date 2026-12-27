@@ -81,15 +81,20 @@ class CredentialManager:
             return True
         except Exception as exc:
             self.logger.error(f"keyring set falhou: {exc}")
-            return False
+            # Fallback: tenta DPAPI nativo se o Windows Credential Manager
+            # não estiver acessível (ex.: políticas de grupo, build PyInstaller).
+            return self._dpapi_set(key, secret)
 
     def _keyring_get(self, key: str) -> Optional[str]:
         try:
             import keyring  # type: ignore
-            return keyring.get_password(self.SERVICE_NAME, key)
+            secret = keyring.get_password(self.SERVICE_NAME, key)
+            if secret is not None:
+                return secret
         except Exception as exc:
             self.logger.error(f"keyring get falhou: {exc}")
-            return None
+        # Fallback: tenta DPAPI nativo.
+        return self._dpapi_get(key)
 
     def _keyring_delete(self, key: str) -> bool:
         try:
@@ -98,7 +103,7 @@ class CredentialManager:
             return True
         except Exception as exc:
             self.logger.error(f"keyring delete falhou: {exc}")
-            return False
+            return self._dpapi_delete(key)
 
     # ------------------------------------------------------------------
     # Backend: DPAPI nativo via ctypes (Windows crypt32.dll)
