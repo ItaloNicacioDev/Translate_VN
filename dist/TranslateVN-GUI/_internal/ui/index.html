@@ -1,0 +1,2620 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tradutor VN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root[data-theme="dark"]{
+    --bg-deep:#100D1A;
+    --bg-panel:#1B1730;
+    --bg-card:#1B1730;
+    --bg-panel-raised:#242040;
+    --bg-input:#191531;
+    --accent:#9C8FFF;
+    --accent-soft:#3A3568;
+    --accent-ink:#12102A;
+    --coral:#FF8B66;
+    --coral-ink:#170D08;
+    --text-primary:#F1EEFB;
+    --text-muted:#948FB8;
+    --text-faint:#5F5A85;
+    --border:#332C55;
+    --border-soft:#2A2547;
+    --danger:#FF7A85;
+    --danger-soft:#3C2030;
+    --success:#7EE3B8;
+    --success-soft:#1B3630;
+    --warning:#FFC46B;
+    --shadow:0 20px 50px -20px rgba(0,0,0,0.6);
+  }
+  :root[data-theme="light"]{
+    --bg-deep:#FAF5EC;
+    --bg-panel:#FFFFFF;
+    --bg-card:#FFFFFF;
+    --bg-panel-raised:#F3ECDD;
+    --bg-input:#FFFFFF;
+    --accent:#6552C6;
+    --accent-soft:#E7E2FA;
+    --accent-ink:#FFFFFF;
+    --coral:#D9602E;
+    --coral-ink:#FFFFFF;
+    --text-primary:#241F33;
+    --text-muted:#726C8C;
+    --text-faint:#A29CBE;
+    --border:#E7DFCE;
+    --border-soft:#EFE8D9;
+    --danger:#C63C4A;
+    --danger-soft:#FBE4E4;
+    --success:#1F8F63;
+    --success-soft:#E1F3EA;
+    --warning:#C98A12;
+    --shadow:0 20px 50px -25px rgba(80,60,20,0.25);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg-deep);
+    color:var(--text-primary);
+    font-family:'Manrope',sans-serif;
+    min-height:100vh;
+    transition:background .35s ease,color .35s ease;
+  }
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--text-faint);
+  }
+  h1,h2,h3{font-family:'Fraunces',serif;font-weight:500;margin:0;}
+  button{font-family:'Manrope',sans-serif;}
+
+  .app-shell{max-width:1180px;margin:0 auto;padding:20px 24px 60px;}
+
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:6px 4px 28px;
+  }
+  .brand{display:flex;align-items:center;gap:10px;}
+  .brand-mark{
+    width:30px;height:30px;border-radius:9px;
+    background:var(--accent);color:var(--accent-ink);
+    display:flex;align-items:center;justify-content:center;
+    font-family:'Fraunces',serif;font-weight:600;font-size:15px;
+  }
+  .brand-name{font-family:'Fraunces',serif;font-size:18px;font-weight:500;}
+
+  .theme-toggle{
+    display:flex;align-items:center;gap:8px;
+    background:var(--bg-panel);border:1px solid var(--border);
+    border-radius:100px;padding:5px;cursor:pointer;
+  }
+  .theme-toggle span{
+    width:30px;height:26px;border-radius:100px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:13px;color:var(--text-faint);
+  }
+  .theme-toggle span.on{background:var(--accent-soft);color:var(--accent);}
+
+  .topbar-controls{display:flex;align-items:center;gap:10px;}
+  .lang-toggle{
+    display:flex;align-items:center;gap:2px;
+    background:var(--bg-panel);border:1px solid var(--border);
+    border-radius:100px;padding:5px;
+  }
+  .lang-opt{
+    border:none;background:transparent;color:var(--text-faint);
+    font-family:'JetBrains Mono',monospace;font-size:11.5px;font-weight:600;
+    letter-spacing:.04em;padding:6px 11px;border-radius:100px;cursor:pointer;
+  }
+  .lang-opt.active{background:var(--accent-soft);color:var(--accent);}
+
+  .screen{display:none;}
+  .screen.active{display:block;animation:fade .3s ease;}
+  @keyframes fade{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}
+
+  /* ---------- HOME ---------- */
+  .home-wrap{
+    display:flex;flex-direction:column;align-items:center;
+    padding:36px 0 10px;
+  }
+  .home-hero{text-align:left;width:100%;max-width:420px;margin-bottom:28px;}
+  .home-hero h1{font-size:34px;line-height:1.15;}
+  .home-hero p{color:var(--text-muted);margin:8px 0 0;font-size:15px;}
+
+  .home-card{
+    width:100%;max-width:420px;
+    background:var(--bg-panel);
+    border:1px solid var(--border);
+    border-radius:28px;
+    padding:22px;
+    box-shadow:var(--shadow);
+    display:flex;flex-direction:column;gap:12px;
+  }
+  .pill-btn{
+    width:100%;padding:15px 20px;border-radius:16px;border:1px solid transparent;
+    background:var(--bg-panel-raised);color:var(--text-primary);
+    font-size:15px;font-weight:600;text-align:left;cursor:pointer;
+    display:flex;align-items:center;justify-content:space-between;
+    transition:transform .15s ease,border-color .15s ease,background .15s ease;
+  }
+  .pill-btn:hover{transform:translateY(-1px);border-color:var(--border);background:var(--accent-soft);}
+  .pill-btn .arrow{color:var(--text-faint);font-family:'JetBrains Mono',monospace;}
+  .pill-btn.primary{background:var(--accent);color:var(--accent-ink);}
+  .pill-btn.primary:hover{background:var(--accent);opacity:.92;}
+  .pill-btn.ghost{
+    background:transparent;border:1px solid var(--border);
+    color:var(--text-muted);justify-content:center;font-family:'JetBrains Mono',monospace;
+    letter-spacing:.08em;font-size:13px;margin-top:6px;
+  }
+  .pill-btn.ghost:hover{color:var(--danger);border-color:var(--danger);background:var(--danger-soft);}
+
+  /* ---------- FORM SCREENS ---------- */
+  .subpage{max-width:640px;margin:0 auto;}
+  .subpage-head{display:flex;align-items:center;gap:14px;margin-bottom:26px;}
+  .back-btn{
+    width:38px;height:38px;border-radius:12px;border:1px solid var(--border);
+    background:var(--bg-panel);color:var(--text-primary);cursor:pointer;font-size:16px;
+    display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  }
+  .back-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .subpage-head h2{font-size:24px;}
+
+  .field-group{margin-bottom:18px;}
+  .field-label{display:block;font-size:13px;color:var(--text-muted);margin-bottom:7px;font-weight:600;}
+  .field-input, select.field-input{
+    width:100%;padding:12px 14px;border-radius:12px;
+    border:1px solid var(--border);background:var(--bg-input);
+    color:var(--text-primary);font-size:14px;font-family:'Manrope',sans-serif;
+  }
+  .field-input:focus, select.field-input:focus{outline:2px solid var(--accent);outline-offset:1px;}
+  .field-row{display:flex;gap:10px;}
+  .field-row .field-input{flex:1;}
+  .field-row button.browse{
+    padding:0 16px;border-radius:12px;border:1px solid var(--border);
+    background:var(--bg-panel-raised);color:var(--text-primary);cursor:pointer;font-size:13px;font-weight:600;
+  }
+  .field-row button.browse:hover{border-color:var(--accent);color:var(--accent);}
+  .field-hint{font-size:12px;color:var(--text-faint);margin-top:6px;}
+
+  .cta-row{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap;}
+  .btn{
+    padding:12px 22px;border-radius:12px;border:1px solid var(--border);
+    background:var(--bg-panel-raised);color:var(--text-primary);
+    font-weight:600;font-size:14px;cursor:pointer;
+  }
+  .btn:hover{border-color:var(--accent);}
+  .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);}
+  .btn.primary:hover{opacity:.9;}
+  .btn.danger{background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);}
+  .btn.ghost{background:transparent;color:var(--text-muted);}
+  .btn.btn-small{padding:7px 12px;font-size:12px;border-radius:9px;}
+  .btn:disabled{opacity:.45;cursor:default;}
+
+  .list-row{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:14px 16px;border:1px solid var(--border);border-radius:14px;
+    background:var(--bg-panel);margin-bottom:10px;
+  }
+  .list-row .meta strong{display:block;font-size:14.5px;}
+  .list-row .meta span{font-size:12.5px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;}
+  .badge{
+    font-size:11px;padding:4px 10px;border-radius:100px;font-weight:600;
+    font-family:'JetBrains Mono',monospace;letter-spacing:.02em;
+  }
+  .badge.ok{background:var(--success-soft);color:var(--success);}
+  .badge.wip{background:var(--accent-soft);color:var(--accent);}
+
+  .project-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  @media(max-width:560px){.project-grid{grid-template-columns:1fr;}}
+  .project-card{
+    border:1px solid var(--border);border-radius:16px;padding:16px;background:var(--bg-panel);
+  }
+  .project-card h3{font-size:16px;margin-bottom:4px;}
+  .project-card p{font-size:12.5px;color:var(--text-muted);margin:0 0 12px;font-family:'JetBrains Mono',monospace;}
+
+  .lang-row{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:12px 16px;border:1px solid var(--border);border-radius:14px;
+    background:var(--bg-panel);margin-bottom:8px;
+  }
+  .lang-row .flag{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--text-muted);}
+  .add-lang{display:flex;gap:8px;margin-top:16px;}
+  .add-lang select{flex:1;}
+
+  .settings-card{
+    border:1px solid var(--border);border-radius:16px;padding:18px 20px;background:var(--bg-panel);
+    margin-bottom:14px;
+  }
+  .settings-card .row-title{font-weight:600;font-size:15px;margin:0 0 2px;}
+  .settings-card .row-desc{font-size:13px;color:var(--text-muted);margin:0 0 12px;}
+  .switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+  .switch{
+    width:46px;height:26px;border-radius:100px;background:var(--bg-panel-raised);
+    border:1px solid var(--border);position:relative;cursor:pointer;flex-shrink:0;
+  }
+  .switch .knob{
+    position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;
+    background:var(--text-faint);transition:transform .2s ease,background .2s ease;
+  }
+  .switch.active{background:var(--accent-soft);border-color:var(--accent);}
+  .switch.active .knob{transform:translateX(20px);background:var(--accent);}
+
+  .confirm-banner{
+    display:none;align-items:center;gap:8px;
+    background:var(--success-soft);color:var(--success);
+    padding:10px 14px;border-radius:10px;font-size:13px;font-weight:600;margin-top:14px;
+  }
+  .confirm-banner.show{display:flex;}
+  .confirm-banner.error{background:var(--danger-soft);color:var(--danger);}
+
+  /* ---------- PROJECT SCREEN ---------- */
+  .project-shell{display:grid;grid-template-columns:230px 1fr;gap:18px;align-items:start;}
+  @media(max-width:760px){.project-shell{grid-template-columns:1fr;}}
+
+  .sidebar{
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:20px;
+    padding:18px;display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow);
+  }
+  .sidebar-header{margin-bottom:8px;}
+  .sidebar-header .eyebrow{margin:0 0 4px;}
+  .sidebar-header h3{font-size:17px;}
+  .side-btn{
+    display:flex;align-items:center;gap:10px;
+    padding:11px 12px;border-radius:12px;border:1px solid transparent;
+    background:transparent;color:var(--text-primary);font-size:13.5px;font-weight:600;
+    cursor:pointer;text-align:left;
+  }
+  .side-btn .dot{width:6px;height:6px;border-radius:50%;background:var(--text-faint);flex-shrink:0;}
+  .side-btn:hover{background:var(--bg-panel-raised);}
+  .side-btn.active{background:var(--accent-soft);color:var(--accent);}
+  .side-btn.active .dot{background:var(--accent);}
+  .side-btn.danger-action:hover{background:var(--danger-soft);color:var(--danger);}
+  .side-divider{height:1px;background:var(--border-soft);margin:6px 0;}
+  .side-btn.exit{color:var(--text-muted);font-family:'JetBrains Mono',monospace;letter-spacing:.06em;font-size:12px;}
+
+  .status-col{display:flex;flex-direction:column;gap:14px;}
+  .status-panel{
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:20px;
+    box-shadow:var(--shadow);min-height:400px;display:flex;flex-direction:column;overflow:hidden;
+  }
+  .status-panel-head{
+    padding:16px 20px;border-bottom:1px solid var(--border-soft);
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .status-panel-head h3{font-size:16px;}
+  .progress-track{
+    width:120px;height:6px;border-radius:100px;background:var(--bg-panel-raised);overflow:hidden;
+  }
+  .progress-fill{height:100%;width:0%;background:var(--accent);transition:width .3s ease;}
+
+  .vn-log{
+    flex:1;padding:20px;font-family:'JetBrains Mono',monospace;font-size:13.5px;
+    line-height:1.9;color:var(--text-muted);overflow-y:auto;max-height:360px;
+  }
+  .vn-log .line{margin:0 0 4px;}
+  .vn-log .who{color:var(--accent);font-weight:500;}
+  .vn-log .who.warn{color:var(--coral);}
+  .vn-log .who.err{color:var(--danger);}
+  .vn-log .caret{display:inline-block;width:8px;background:var(--accent);animation:blink 1s steps(1) infinite;}
+  @keyframes blink{50%{opacity:0;}}
+  .vn-log .empty{color:var(--text-faint);font-style:italic;}
+
+  .timer-chip{
+    align-self:flex-start;display:flex;align-items:center;gap:10px;
+    background:var(--coral);color:var(--coral-ink);
+    padding:10px 16px;border-radius:100px;font-weight:600;font-size:13px;
+  }
+  .timer-chip .eyebrow{color:var(--coral-ink);opacity:.75;}
+
+  /* ---------- PLUGIN MODAL ---------- */
+  .modal-overlay{
+    position:fixed;inset:0;background:rgba(10,8,20,0.55);
+    display:none;align-items:center;justify-content:center;z-index:50;padding:20px;
+  }
+  .modal-overlay.show{display:flex;}
+  .modal{
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:20px;
+    width:100%;max-width:460px;padding:22px;box-shadow:var(--shadow);
+    max-height:92vh;overflow-y:auto;
+  }
+  .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+  .modal-head h3{font-size:18px;}
+  .modal-close{
+    width:30px;height:30px;border-radius:9px;border:1px solid var(--border);background:transparent;
+    color:var(--text-muted);cursor:pointer;font-size:14px;
+  }
+  .modal-close:hover{color:var(--danger);border-color:var(--danger);}
+  .plugin-source{display:flex;gap:8px;margin-bottom:10px;}
+  .file-drop{
+    border:1.5px dashed var(--border);border-radius:12px;padding:16px;text-align:center;
+    font-size:12.5px;color:var(--text-faint);cursor:pointer;
+  }
+  .file-drop:hover{border-color:var(--accent);color:var(--accent);}
+  .plugin-list{margin-top:16px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;}
+  .plugin-item{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-panel-raised);
+  }
+  .plugin-item-info{flex:1;min-width:0;}
+  .plugin-item-info strong{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .plugin-item-info .plugin-meta{font-size:11.5px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;margin-top:2px;}
+  .plugin-item-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;}
+  .plugin-type-badge{
+    font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:700;
+    padding:2px 7px;border-radius:6px;
+    background:var(--accent-soft);color:var(--accent);
+  }
+  .plugin-remove{background:none;border:none;color:var(--text-faint);cursor:pointer;font-size:15px;padding:2px 4px;}
+  .plugin-remove:hover{color:var(--danger);}
+  .plugin-empty{font-size:12.5px;color:var(--text-faint);text-align:center;padding:14px 0;}
+  .plugin-status-bar{
+    font-size:12px;padding:8px 12px;border-radius:8px;margin-top:10px;
+    display:none;font-family:'JetBrains Mono',monospace;
+  }
+  .plugin-status-bar.show{display:block;}
+  .plugin-status-bar.info{background:var(--accent-soft);color:var(--accent);}
+  .plugin-status-bar.success{background:var(--success-soft);color:var(--success);}
+  .plugin-status-bar.error{background:var(--danger-soft);color:var(--danger);}
+
+  /* ---------- SOBRE MODAL ---------- */
+  .about-modal{max-width:540px;}
+  .about-header{display:flex;align-items:center;gap:14px;margin-bottom:18px;}
+  .about-logo{
+    width:48px;height:48px;border-radius:14px;
+    background:linear-gradient(135deg,var(--accent),var(--coral));
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;flex-shrink:0;
+  }
+  .about-title{flex:1;}
+  .about-title h2{margin:0;font-size:20px;font-family:'Fraunces',serif;}
+  .about-title span{font-size:12px;color:var(--text-faint);font-family:'JetBrains Mono',monospace;}
+  .about-section{margin-bottom:16px;}
+  .about-section-title{
+    font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;
+    color:var(--text-faint);margin-bottom:8px;font-family:'JetBrains Mono',monospace;
+  }
+  .about-changelog{
+    border:1px solid var(--border);border-radius:12px;overflow:hidden;
+    max-height:200px;overflow-y:auto;
+  }
+  .changelog-entry{padding:10px 14px;border-bottom:1px solid var(--border-soft);}
+  .changelog-entry:last-child{border-bottom:none;}
+  .changelog-version{display:flex;align-items:center;gap:8px;margin-bottom:5px;}
+  .changelog-vtag{
+    font-size:11px;font-weight:700;font-family:'JetBrains Mono',monospace;
+    background:var(--accent-soft);color:var(--accent);
+    padding:2px 8px;border-radius:6px;
+  }
+  .changelog-date{font-size:11px;color:var(--text-faint);font-family:'JetBrains Mono',monospace;}
+  .changelog-items{list-style:none;margin:0;padding:0;}
+  .changelog-items li{
+    font-size:12.5px;color:var(--text-muted);padding:2px 0;
+    display:flex;align-items:baseline;gap:6px;
+  }
+  .changelog-items li::before{content:'·';color:var(--accent);font-weight:700;}
+  .about-support{border:1px solid var(--border);border-radius:12px;overflow:hidden;}
+  .about-support textarea{
+    width:100%;min-height:90px;resize:vertical;
+    background:var(--bg-input);border:none;outline:none;
+    color:var(--text-primary);font-size:13px;font-family:'Manrope',sans-serif;
+    padding:12px 14px;line-height:1.5;
+  }
+  .about-support-footer{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:10px 14px;border-top:1px solid var(--border-soft);
+    background:var(--bg-panel-raised);gap:10px;
+  }
+  .about-support-hint{font-size:11.5px;color:var(--text-faint);}
+  .about-support-hint a{color:var(--accent);text-decoration:none;}
+  .about-support-hint a:hover{text-decoration:underline;}
+  /* ---- Atualizacoes ---- */
+  .update-pill{
+    display:none;align-items:center;gap:6px;
+    padding:8px 14px;border-radius:999px;
+    background:var(--success-soft);color:var(--success);
+    border:1px solid var(--success);font-size:12.5px;font-weight:600;
+    cursor:pointer;animation:updatePulse 2.2s ease-in-out infinite;
+  }
+  .update-pill.show{display:flex;}
+  @keyframes updatePulse{
+    0%,100%{box-shadow:0 0 0 0 rgba(126,227,184,.35);}
+    50%{box-shadow:0 0 0 6px rgba(126,227,184,0);}
+  }
+  .about-version-tag{
+    font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;
+    color:var(--text-faint);vertical-align:middle;margin-left:6px;
+  }
+  .update-modal{max-width:480px;}
+  .update-version-row{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-size:13px;}
+  .update-version-row .from{color:var(--text-faint);text-decoration:line-through;font-family:'JetBrains Mono',monospace;}
+  .update-version-row .to{color:var(--success);font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:700;}
+  .update-notes{
+    max-height:180px;overflow-y:auto;white-space:pre-wrap;
+    background:var(--bg-input);border:1px solid var(--border-soft);
+    border-radius:10px;padding:12px;font-size:12.5px;color:var(--text-muted);
+    margin-bottom:16px;line-height:1.5;
+  }
+  .update-progress-track{
+    height:8px;border-radius:999px;background:var(--bg-input);
+    border:1px solid var(--border-soft);overflow:hidden;margin-bottom:6px;
+  }
+  .update-progress-fill{height:100%;width:0%;background:var(--accent);transition:width .2s ease;}
+  .update-progress-label{font-size:11.5px;color:var(--text-faint);text-align:right;margin-bottom:16px;}
+  .update-actions{display:flex;gap:10px;justify-content:flex-end;}
+  .update-modal .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--text-muted);}
+  .about-links{display:flex;gap:8px;flex-wrap:wrap;}
+  .about-link-btn{
+    font-size:12px;padding:7px 14px;border-radius:10px;
+    border:1px solid var(--border);background:var(--bg-panel-raised);
+    color:var(--text-muted);cursor:pointer;font-weight:600;
+    text-decoration:none;display:inline-flex;align-items:center;gap:5px;
+  }
+  .about-link-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .about-send-btn{
+    font-size:12px;padding:7px 16px;border-radius:10px;
+    border:1px solid var(--accent);background:var(--accent);
+    color:var(--accent-ink);cursor:pointer;font-weight:700;flex-shrink:0;
+  }
+  .about-send-btn:hover{opacity:.9;}
+  .about-send-btn:disabled{opacity:.5;cursor:default;}
+
+  /* ---------- REVIEW ---------- */
+  .review-toolbar{display:flex;gap:8px;padding:14px 20px 0;flex-wrap:wrap;}
+  .review-toolbar button{
+    font-size:12px;padding:7px 12px;border-radius:100px;border:1px solid var(--border);
+    background:var(--bg-panel-raised);color:var(--text-muted);cursor:pointer;font-weight:600;
+  }
+  .review-toolbar button.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-soft);}
+  .review-list{flex:1;overflow-y:auto;max-height:360px;padding:14px 20px 20px;}
+  .review-row{
+    border:1px solid var(--border-soft);border-radius:12px;padding:12px 14px;margin-bottom:8px;
+    background:var(--bg-panel-raised);
+  }
+  .review-row .orig{font-size:13px;color:var(--text-muted);margin-bottom:4px;}
+  .review-row textarea{
+    width:100%;min-height:44px;border-radius:8px;border:1px solid var(--border);
+    background:var(--bg-input);color:var(--text-primary);font-size:13px;padding:8px;
+    font-family:'Manrope',sans-serif;resize:vertical;
+  }
+  .review-row .row-actions{display:flex;gap:6px;margin-top:8px;justify-content:flex-end;}
+  .review-row .row-actions button{
+    font-size:11.5px;padding:5px 10px;border-radius:8px;border:1px solid var(--border);
+    background:transparent;color:var(--text-muted);cursor:pointer;font-weight:600;
+  }
+  .review-row .row-actions button:hover{border-color:var(--accent);color:var(--accent);}
+  .review-row .row-actions button.danger:hover{border-color:var(--danger);color:var(--danger);}
+
+  /* perfis */
+  .stat-card{flex:1;border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--bg-panel);}
+  .stat-value{font-size:12px;color:var(--text-muted);}
+  .stat-label{font-size:24px;font-family:'Fraunces',serif;margin-top:4px;}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="app-shell">
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-mark">T</div>
+      <span class="brand-name">Tradutor VN</span>
+    </div>
+    <div class="topbar-controls">
+      <button class="update-pill" id="updatePill" onclick="openUpdateModal()">
+        <span>&#8679;</span> <span data-i18n="update_pill">Atualização disponível</span>
+      </button>
+      <div class="lang-toggle" role="group" aria-label="Idioma da interface / Interface language">
+        <button class="lang-opt active" id="langOptPt" onclick="applyLanguage('pt')">PT</button>
+        <button class="lang-opt" id="langOptEn" onclick="applyLanguage('en')">EN</button>
+      </div>
+      <div class="theme-toggle" id="themeToggle" role="button" aria-label="Alternar tema claro ou escuro" onclick="toggleTheme()">
+        <span id="iconDark">&#9789;</span>
+        <span id="iconLight">&#9728;</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOME -->
+  <section class="screen active" id="screen-home">
+    <div class="home-wrap">
+      <div class="home-hero">
+        <h1 data-i18n="home_title">Bem-vindo(a)</h1>
+        <p data-i18n="home_subtitle">Seu estúdio de tradução de visual novels em Ren'Py.</p>
+      </div>
+      <div class="home-card">
+        <button class="pill-btn primary" onclick="nav('novo')"><span data-i18n="nav_new">Novo projeto</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('abrir')"><span data-i18n="nav_open">Abrir projeto</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('listar')"><span data-i18n="nav_list">Listar projetos</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('idiomas')"><span data-i18n="nav_langs">Idiomas</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('providers')"><span data-i18n="nav_providers">Provedores de Tradução</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="openPluginModal()"><span data-i18n="nav_plugins">Plugins</span> <span class="arrow" id="pluginHomeCount"></span></button>
+        <button class="pill-btn" onclick="nav('config')"><span data-i18n="nav_config">Configurações</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="nav('profiles')"><span data-i18n="nav_profiles">Biblioteca de Perfis</span> <span class="arrow">&rarr;</span></button>
+        <button class="pill-btn" onclick="openAboutModal()"><span data-i18n="nav_about">Sobre</span> <span class="arrow">ℹ</span></button>
+        <button class="pill-btn ghost" onclick="sairApp()" data-i18n="nav_exit">SAIR</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- NOVO PROJETO -->
+  <section class="screen" id="screen-novo">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="novo_title">Novo projeto</h2>
+      </div>
+      <div class="field-group">
+        <label class="field-label" data-i18n="novo_name_label">Nome do projeto</label>
+        <input class="field-input" id="novoNome" placeholder="Busca Llamas PT-BR">
+      </div>
+      <div class="field-group">
+        <label class="field-label" data-i18n="novo_folder_label">Pasta do jogo</label>
+        <div class="field-row">
+          <input class="field-input" id="novoPasta" placeholder="C:\Jogos\BuscaLlamas" readonly>
+          <button class="browse" onclick="escolherPasta('novoPasta')" data-i18n="browse_btn">Procurar</button>
+        </div>
+        <p class="field-hint" data-i18n="novo_hint">Selecione a pasta do jogo (a que contém a pasta 'game') ou a própria pasta 'game'. O motor Ren'Py é detectado automaticamente ao criar o projeto.</p>
+      </div>
+      <div class="cta-row">
+        <button class="btn primary" onclick="criarProjeto()" data-i18n="create_btn">Criar projeto</button>
+        <button class="btn" onclick="nav('home')" data-i18n="cancel_btn">Cancelar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ABRIR PROJETO -->
+  <section class="screen" id="screen-abrir">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="abrir_title">Abrir projeto</h2>
+      </div>
+      <div class="field-group">
+        <label class="field-label" data-i18n="search_label">Buscar por nome</label>
+        <input class="field-input" id="abrirBusca" placeholder="Busca Llamas" oninput="renderRecentes()">
+        <p class="field-hint"><span data-i18n="abrir_hint">Lista todos os projetos salvos em</span> <code>projects/</code>.</p>
+      </div>
+      <div id="recentesList"></div>
+    </div>
+  </section>
+
+  <!-- LISTAR PROJETOS -->
+  <section class="screen" id="screen-listar">
+    <div class="subpage" style="max-width:760px;">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="listar_title">Projetos</h2>
+      </div>
+      <div class="project-grid" id="projectGrid"></div>
+    </div>
+  </section>
+
+  <!-- IDIOMAS -->
+  <section class="screen" id="screen-idiomas">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="idiomas_title">Idiomas</h2>
+      </div>
+      <p class="field-label" data-i18n="idiomas_catalog_label">Catálogo de idiomas disponíveis para tradução</p>
+      <div id="langList"></div>
+      <div class="add-lang">
+        <input class="field-input" id="newLangCode" placeholder="Código (ex: pt_BR)" data-i18n-placeholder="lang_code_placeholder" style="max-width:150px;">
+        <input class="field-input" id="newLangName" placeholder="Nome (ex: Português (Brasil))" data-i18n-placeholder="lang_name_placeholder">
+        <button class="btn primary" onclick="addLang()" data-i18n="add_btn">Adicionar</button>
+      </div>
+      <p class="field-hint" data-i18n="idiomas_hint">O idioma marcado como padrão é usado automaticamente em novos projetos.</p>
+    </div>
+  </section>
+
+  <!-- MOTORES DE TRADUÇÃO -->
+  <section class="screen" id="screen-providers">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="engines_title">Motores de Tradução</h2>
+      </div>
+      <p class="field-hint" data-i18n="engines_hint">Escolha o motor de tradução. Cada motor tem suas próprias configurações.</p>
+
+      <div class="settings-card" style="margin-bottom:16px;">
+        <p class="field-label" style="margin-bottom:8px;">Motor ativo</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="btnEngineLocal" onclick="selectEngine('local')" style="flex:1;">IA Local (Offline)</button>
+          <button class="btn" id="btnEngineGroq" onclick="selectEngine('groq')" style="flex:1;">Groq API (Online)</button>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn ghost" onclick="nav('ai-local')">Configurar IA Local →</button>
+          <button class="btn ghost" onclick="nav('groq-config')">Configurar Groq API →</button>
+        </div>
+        <p id="engineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+      </div>
+
+      <div class="settings-card" style="margin-top:16px;">
+        <p class="field-label">Status do motor</p>
+        <div id="engineDetailStatus" style="font-size:12px;color:var(--text-muted);"></div>
+      </div>
+
+      <div class="settings-card" style="margin-top:16px;">
+        <div class="switch-row">
+          <div>
+            <p class="row-title">Explorar modelos</p>
+            <p class="row-desc">Busque e baixe modelos de tradução no Hugging Face Hub para uso com a IA Local.</p>
+          </div>
+          <button class="btn" onclick="nav('model-browser')">Explorar modelos →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BROWSER DE MODELOS HUGGING FACE -->
+  <section class="screen" id="screen-model-browser">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="hfClose(); nav('providers')">&larr;</button>
+        <h2>Explorar Modelos — Hugging Face</h2>
+      </div>
+      <p class="field-hint">Navegador integrado do Hugging Face Hub (https://huggingface.co/models). Pesquise, descubra e instale modelos de tradução para uso offline com CTranslate2.</p>
+
+      <div id="hfNavBar" style="display:flex; align-items:center; gap:8px; padding:12px 16px; background:var(--bg-card); border:1px solid var(--border-soft); border-bottom:none; border-radius:6px 6px 0 0; margin-bottom:0; flex-wrap:wrap;">
+        <button class="btn btn-small" onclick="hfBack()" id="btnHfBack">&#8592; Anterior</button>
+        <button class="btn btn-small" onclick="hfForward()" id="btnHfForward">Próxima &#8594;</button>
+        <button class="btn btn-small" onclick="hfRefresh()" id="btnHfRefresh">&#8635; Atualizar</button>
+        <button class="btn btn-small" onclick="hfClose()" id="btnHfClose" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">&#10006; Fechar navegador</button>
+        <div id="hfUrlDisplay" style="flex:1; font-size:11px; color:var(--text-faint); font-family:monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
+        <button class="btn btn-small" onclick="returnToTranslateVN()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">&#8592; Voltar ao TranslateVN</button>
+      </div>
+
+      <div id="hfBrowserStatus" style="padding:12px 16px; background:var(--bg-input); border:1px solid var(--border-soft); border-top:none; border-radius:0 0 6px 6px; min-height:400px; display:flex; align-items:center; justify-content:center; flex-direction:column;">
+        <div id="hfLoadContainer" style="text-align:center;">
+          <div style="display:inline-block; width:24px; height:24px; border:3px solid var(--border-soft); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite;"></div>
+          <div style="margin-top:12px; font-size:14px; color:var(--text-muted);">Iniciando navegador Hugging Face...</div>
+        </div>
+      </div>
+
+      <div id="hfStatusBanner" class="confirm-banner" style="margin-top:12px;"></div>
+
+      <p style="font-size:11px;color:var(--text-faint);margin-top:12px;">
+        ⚠ Nem todo modelo do Hugging Face pode ser instalado pelo TranslateVN. Apenas modelos compatíveis com CTranslate2 (M2M100, NLLB, MarianMT, mBART, etc.) podem ser convertidos e usados offline.
+      </p>
+    </div>
+  </section>
+
+  <!-- CONFIGURAÇÃO GROQ API -->
+  <section class="screen" id="screen-groq-config">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('providers')">&larr;</button>
+        <h2>Groq API (Online)</h2>
+      </div>
+      <p class="field-hint">Configure a API Key da Groq para tradução online. A chave é armazenada com segurança (DPAPI/keyring), nunca em texto puro.</p>
+
+      <div class="settings-card" style="margin-bottom:16px;">
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Modelo</p>
+          <select id="groqModelSelect" class="field-input" style="max-width:300px;">
+            <option value="">Carregando modelos...</option>
+          </select>
+          <span id="groqModelCount" style="font-size:11px;color:var(--text-faint);"></span>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">URL base (opcional)</p>
+          <input type="text" id="groqBaseUrlInput" class="field-input" value="https://api.groq.com/openai/v1" placeholder="https://api.groq.com/openai/v1">
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Chave de API</p>
+          <input type="password" id="groqApiKeyInput" class="field-input" placeholder="Cole sua chave da Groq aqui (gsk_...)" oninput="onGroqApiKeyInput()">
+          <span style="font-size:11px;color:var(--text-faint);">Armazenada com segurança no cofre do Windows.</span>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Estado da credencial</p>
+          <div id="groqCredentialStatus" style="font-size:11px;color:var(--text-muted);">Verificando credencial...</div>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Instruções de tradução</p>
+          <textarea id="groqInstructionsInput" class="field-input" rows="4" placeholder="Regras de preservação Ren'Py, glossário, personagens..."></textarea>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de origem</p>
+          <select id="groqSourceLang" class="field-input" style="max-width:200px;">
+            <option value="auto">Detectar automaticamente</option>
+            <option value="en">Inglês</option>
+            <option value="ja">Japonês</option>
+            <option value="zh">Chinês</option>
+            <option value="pt">Português</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de destino</p>
+          <select id="groqTargetLang" class="field-input" style="max-width:200px;">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+            <option value="it">Italiano</option>
+            <option value="ja">Japonês</option>
+            <option value="ko">Coreano</option>
+            <option value="zh">Chinês</option>
+          </select>
+        </div>
+
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn" onclick="saveGroqApiKey()" id="btnSaveGroqKey">Salvar chave de API</button>
+          <button class="btn" onclick="testGroqConnection()" id="btnTestGroq">Testar conexão</button>
+          <button class="btn" onclick="listGroqModels()" id="btnListGroqModels">Atualizar lista de modelos</button>
+          <button class="btn" onclick="clearGroqApiKey()" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);">Limpar chave</button>
+          <button class="btn" onclick="openGroqConsole()" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent);">Criar API Key na Groq ↗</button>
+        </div>
+        <div id="groqActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+        <p id="groqEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+
+        <div style="margin-top:12px;">
+          <p class="field-label">Modelos disponíveis na Groq</p>
+          <div id="groqModelsList" style="font-size:12px;color:var(--text-muted);max-height:200px;overflow-y:auto;border:1px solid var(--border-soft);padding:8px;border-radius:4px;background:var(--bg-input);">
+            <div style="color:var(--text-faint);">Carregue sua chave de API para ver os modelos disponíveis.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- IA LOCAL -->
+  <section class="screen" id="screen-ai-local">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('providers')">&larr;</button>
+        <h2>Inteligência Artificial Local</h2>
+      </div>
+      <p class="field-hint">Configure o motor de tradução offline. O modelo M2M100 funciona 100% localmente, sem conexão com a internet.</p>
+
+      <div class="settings-card" style="margin-bottom:16px;">
+        <div class="switch-row">
+          <div>
+            <p class="row-title">IA Local habilitada</p>
+            <p class="row-desc" id="aiLocalEnabledDesc">Permite traduzir usando o modelo local M2M100 (offline).</p>
+          </div>
+          <div class="switch" id="aiLocalEnabledSwitch" onclick="toggleLocalAIEnabled()"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalModelCard">
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Modelo ativo</p>
+          <div id="aiLocalModelInfo" style="font-size:12px;color:var(--text-muted);">Nenhum modelo instalado.</div>
+        </div>
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Pasta do modelo ativo</p>
+          <div class="field-row">
+            <input type="text" id="aiLocalModelPathInput" class="field-input" placeholder="Ex: D:\AI\Models\TranslateVN\M2M100" style="flex:1;">
+            <button type="button" class="btn" onclick="pickModelFolder()">Escolher pasta</button>
+            <button type="button" class="btn" onclick="useTypedModelPath()">Usar esta pasta</button>
+          </div>
+          <div id="aiLocalDrivesList" style="margin-top:8px;font-size:11px;color:var(--text-muted);"></div>
+          <p class="field-hint">Você pode apontar para um modelo CTranslate2 já convertido em qualquer disco ou baixar um novo modelo na lista abaixo.</p>
+        </div>
+        <div style="margin-bottom:8px;">
+          <p class="field-label">Progresso do download</p>
+          <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;height:20px;overflow:hidden;">
+            <div id="aiLocalDownloadProgress" style="background:var(--accent);height:100%;width:0%;transition:width 0.2s;"></div>
+          </div>
+          <span id="aiLocalDownloadStatus" style="font-size:11px;color:var(--text-faint);">Pronto.</span>
+        </div>
+        <div class="cta-row" style="gap:8px;">
+          <button class="btn" onclick="updateLocalModel('', '')" id="btnUpdateLocalModel">Atualizar modelo ativo</button>
+          <button class="btn" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModel('', '')" id="btnRemoveLocalModel">Remover modelo ativo</button>
+        </div>
+        <div id="aiLocalActionBanner" class="confirm-banner" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalInstalledCard">
+        <div class="switch-row" style="margin-bottom:10px;">
+          <div>
+            <p class="row-title">Modelos instalados</p>
+            <p class="row-desc" style="margin-bottom:0;">Escolha qual modelo a IA Local deve usar, atualize ou remova modelos já baixados.</p>
+          </div>
+          <button class="btn btn-small" onclick="loadAILocalConfig()">Atualizar lista</button>
+        </div>
+        <div id="aiLocalInstalledList" style="font-size:12px;color:var(--text-muted);">
+          <p class="plugin-empty">Carregando modelos instalados...</p>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalAvailableCard">
+        <p class="row-title">Procurar e baixar modelos</p>
+        <p class="row-desc">Pesquise modelos de tradução no Hugging Face Hub e baixe outra opção sem sair desta tela. Prefira modelos da família M2M100.</p>
+        <div class="field-row" style="margin-bottom:10px;">
+          <input type="text" id="aiLocalSearchInput" class="field-input" placeholder="Ex: m2m100, nllb, opus-mt..." onkeydown="if(event.key==='Enter'){searchAvailableModels();}">
+          <button class="btn" onclick="searchAvailableModels()" id="btnSearchLocalModels">Procurar modelos</button>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Pasta de destino para novos downloads</p>
+          <div class="field-row">
+            <input type="text" id="aiLocalInstallDestInput" class="field-input" placeholder="Ex: D:\AI\Models" style="flex:1;" oninput="state.localInstallDestTouched=true;">
+            <button type="button" class="btn" onclick="pickInstallFolder()">Escolher pasta</button>
+          </div>
+          <p class="field-hint">Cada modelo é baixado em uma subpasta própria dentro desta pasta (ex.: facebook_m2m100_418M). O modelo baixado passa a ser o ativo.</p>
+        </div>
+        <p class="field-label" style="margin-top:12px;">Modelos recomendados (catálogo)</p>
+        <div id="aiLocalCatalogList" style="margin-bottom:12px;font-size:12px;color:var(--text-muted);">
+          <p class="plugin-empty">Carregando catálogo...</p>
+        </div>
+        <p class="field-label">Resultados da busca no Hugging Face</p>
+        <div id="aiLocalHfResults" style="font-size:12px;color:var(--text-muted);">
+          <div style="color:var(--text-faint);">Clique em "Procurar modelos" para listar modelos disponíveis no Hugging Face.</div>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-bottom:16px;" id="aiLocalConfigCard">
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Dispositivo</p>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="aiLocalDeviceGpu" style="width:16px;height:16px;cursor:pointer;"> Usar GPU (CUDA) — opcional, padrão CPU
+          </label>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Tamanho do lote</p>
+          <input type="number" id="aiLocalBatchSize" class="field-input" value="8" min="1" max="32" style="width:80px;">
+          <span style="font-size:11px;color:var(--text-faint);">Linhas por lote (menor = menos RAM)</span>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de origem</p>
+          <select id="aiLocalSourceLang" class="field-input" style="max-width:200px;">
+            <option value="auto">Detectar automaticamente</option>
+            <option value="en">Inglês</option>
+            <option value="ja">Japonês</option>
+            <option value="zh">Chinês</option>
+            <option value="pt">Português</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+          </select>
+        </div>
+        <div style="margin-bottom:12px;">
+          <p class="field-label">Idioma de destino</p>
+          <select id="aiLocalTargetLang" class="field-input" style="max-width:200px;">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+            <option value="it">Italiano</option>
+            <option value="ja">Japonês</option>
+            <option value="ko">Coreano</option>
+            <option value="zh">Chinês</option>
+          </select>
+        </div>
+        <div class="cta-row">
+          <button class="btn primary" onclick="saveLocalAIConfig()">Salvar configurações</button>
+        </div>
+      </div>
+
+      <p id="aiLocalEngineStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;"></p>
+    </div>
+  </section>
+
+  <!-- CONFIGURAÇÕES -->
+  <section class="screen" id="screen-config">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="nav('home')">&larr;</button>
+        <h2 data-i18n="config_title">Configurações</h2>
+      </div>
+
+      <div class="settings-card">
+        <div class="switch-row">
+          <div>
+            <p class="row-title" data-i18n="dark_theme_title">Tema escuro</p>
+            <p class="row-desc" data-i18n="dark_theme_desc">Alterna a aparência de todo o aplicativo.</p>
+          </div>
+          <div class="switch active" id="themeSwitch" onclick="toggleTheme()"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <div class="switch-row">
+          <div>
+            <p class="row-title" data-i18n="auto_backup_title">Backup automático</p>
+            <p class="row-desc" data-i18n="auto_backup_desc">Sugere criar backup por padrão ao aplicar uma tradução.</p>
+          </div>
+          <div class="switch active" id="autoBackupSwitch" onclick="toggleAutoBackup()"><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <p class="row-title" data-i18n="default_lang_title">Idioma de tradução padrão</p>
+        <p class="row-desc" data-i18n="default_lang_desc">Usado como destino sempre que um novo projeto é criado.</p>
+        <select class="field-input" id="defaultLang" onchange="setDefaultLanguage(this.value)"></select>
+      </div>
+
+      <div class="cta-row">
+        <button class="btn primary" onclick="salvarConfig()" data-i18n="save_config_btn">Salvar configurações</button>
+      </div>
+      <div class="confirm-banner" id="configBanner" data-i18n="config_saved_banner">Configurações salvas.</div>
+
+      <div class="settings-card" style="margin-top:16px;">
+        <div class="switch-row">
+          <div>
+            <p class="row-title">Inteligência Artificial Local</p>
+            <p class="row-desc">Configure o motor de tradução offline (M2M100), escolha a pasta do modelo em qualquer disco e habilite/desabilite a IA Local.</p>
+          </div>
+          <button class="btn" onclick="nav('ai-local')" style="margin-left:auto;">Acessar IA Local →</button>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-top:16px;">
+        <div>
+          <p class="row-title" data-i18n="cache_folder_title">Pasta de cache de tradução</p>
+          <p class="row-desc" data-i18n="cache_folder_desc">Onde o app guarda arquivos temporários de tradução (memória, lotes, etc.). Deixe vazio para usar o padrão do app. Escolha um disco diferente de C:\ para não poluir o sistema.</p>
+        </div>
+        <div class="field-row">
+          <input class="field-input" id="translationCacheFolder" placeholder="Ex: D:\CacheTranslateVN" />
+          <button class="btn ghost" onclick="escolherPasta('translationCacheFolder')" data-i18n="pick_folder_btn">Escolher pasta</button>
+        </div>
+      </div>
+
+      <div class="settings-card" style="margin-top:16px; border-left:4px solid var(--warning);">
+        <div>
+          <p class="row-title" data-i18n="retranslate_title">Retraduzir todos os diálogos</p>
+          <p class="row-desc" data-i18n="retranslate_desc">Marca todos os diálogos do projeto como pendentes novamente, limpando traduções anteriores (útil se o idioma de origem foi corrigido e algumas falas ficaram com o idioma errado). Depois, rode a tradução normalmente.</p>
+        </div>
+        <button class="btn" onclick="resetAllTranslations()" data-i18n="retranslate_btn">Retraduzir tudo</button>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- BIBLIOTECA DE PERFIS -->
+  <section class="screen" id="screen-profiles">
+    <div class="subpage">
+      <div class="subpage-head">
+        <button class="back-btn" onclick="profilesBack()">&larr;</button>
+        <h2 data-i18n="profiles_title">Biblioteca de Perfis de Criadores</h2>
+      </div>
+
+      <p class="field-hint" data-i18n="profiles_hint">Perfis aprendidos automaticamente de criadores de VNs Ren'Py.</p>
+
+      <div class="stats-row" style="margin:16px 0;display:flex;gap:16px;">
+        <div class="stat-card">
+          <div class="stat-value" data-i18n="profiles_stats_total">Total de perfis</div>
+          <div class="stat-label" id="profilesStatTotalVal">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" data-i18n="profiles_stats_recognized">Total de VNs reconhecidas</div>
+          <div class="stat-label" id="profilesStatRecognizedVal">0</div>
+        </div>
+      </div>
+
+      <div class="profiles-list" id="profilesList">
+        <p style="color:var(--text-faint);font-style:italic;">Carregando perfis...</p>
+      </div>
+
+      <div class="profiles-detail" id="profilesDetail" style="display:none;margin-top:24px;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--bg-panel-raised);">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
+          <div>
+            <h3 id="detailProfileName" style="margin:0 0 4px 0;color:var(--text-primary);"></h3>
+            <p id="detailProfileId" style="margin:0;font-size:11px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;"></p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn ghost" onclick="editarPerfilNome()" data-i18n="profiles_rename">Renomear</button>
+            <button class="btn danger" onclick="excluirPerfilAtual()" data-i18n="profiles_delete">Excluir</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:24px;">
+          <div style="flex:1;">
+            <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Fingerprint do criador</p>
+            <pre id="detailFingerprint" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:200px;"></pre>
+          </div>
+          <div style="flex:1;">
+            <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Estrutura de tradução</p>
+            <pre id="detailTranslation" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:200px;"></pre>
+          </div>
+        </div>
+        <div style="margin-top:16px;">
+          <p style="color:var(--text-faint);font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Regras de instalação</p>
+          <pre id="detailInstall" style="font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:10px;border-radius:8px;overflow:auto;max-height:150px;"></pre>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;color:var(--text-muted);font-size:11px;flex-wrap:wrap;">
+          <span><strong data-i18n="profiles_created_at">Criado em:</strong> <span id="detailCreatedAt">—</span></span>
+          <span><strong data-i18n="profiles_last_used">Último uso:</strong> <span id="detailLastUsed">—</span></span>
+          <span><strong data-i18n="profiles_games">VNs reconhecidas:</strong> <span id="detailGamesRecognized">0</span></span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- PROJETO -->
+  <section class="screen" id="screen-project">
+    <div class="project-shell">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <p class="eyebrow" data-i18n="project_eyebrow">Projeto</p>
+          <h3 id="projectName">Busca Llamas</h3>
+        </div>
+
+        <div class="lang-chip" id="langChip" style="margin:8px 0;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-input);font-size:12px;display:none;">
+          <div style="font-size:11px;color:var(--text-faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">Idioma de origem</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="langChipSource" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);font-weight:600;">—</span>
+            <span id="langChipTl" style="font-size:11px;color:var(--text-muted);">—</span>
+          </div>
+          <div style="margin-top:6px;">
+            <input id="langOverrideInput" type="text" placeholder="ex: en" style="width:70px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg-input);color:var(--text-primary);font-size:11px;font-family:'JetBrains Mono',monospace;">
+            <button id="btnLangOverride" onclick="saveLangOverride()" style="padding:4px 10px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer;font-size:11px;font-weight:600;">Salvar</button>
+          </div>
+        </div>
+
+        <button class="side-btn" onclick="toggleMemoryPanel()"><span class="dot"></span><span data-i18n="side_memory">Memória de tradução</span></button>
+
+        <div id="translationMemoryPanel" style="display:none;margin:8px 0;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-input);font-size:12px;">
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+            <input id="memorySearchInput" type="text" placeholder="Buscar na memória..." style="flex:1;min-width:0;padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-input);color:var(--text-primary);font-size:11px;font-family:'JetBrains Mono',monospace;">
+            <button onclick="loadTranslationMemory()" style="padding:4px 10px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer;font-size:11px;font-weight:600;">Recarregar</button>
+          </div>
+          <div id="memoryList" style="max-height:200px;overflow-y:auto;font-size:11px;color:var(--text-muted);">
+            <p style="color:var(--text-faint);font-style:italic;">Carregando memória de tradução...</p>
+          </div>
+        </div>
+
+        <button class="side-btn" onclick="runAction('detectar', this)"><span class="dot"></span><span data-i18n="side_detect">Detectar jogo</span></button>
+        <button class="side-btn" onclick="runAction('extrair', this)"><span class="dot"></span><span data-i18n="side_extract">Extrair arquivos</span></button>
+        <button class="side-btn" onclick="runAction('ler', this)"><span class="dot"></span><span data-i18n="side_read">Ler diálogos (indexar)</span></button>
+        <button class="side-btn" onclick="runAction('traduzir', this)"><span class="dot"></span><span data-i18n="side_translate">Traduzir automaticamente</span></button>
+        <button class="side-btn" onclick="runAction('revisar', this)"><span class="dot"></span><span data-i18n="side_review">Revisar / editar diálogos</span></button>
+        <button class="side-btn" onclick="runAction('gerar', this)"><span class="dot"></span><span data-i18n="side_generate">Gerar pacote de tradução</span></button>
+        <button class="side-btn" onclick="runAction('aplicar', this)"><span class="dot"></span><span data-i18n="side_apply">Aplicar tradução</span></button>
+        <button class="side-btn danger-action" onclick="runAction('remover', this)"><span class="dot"></span><span data-i18n="side_remove">Remover tradução</span></button>
+        <div class="side-divider"></div>
+        <button class="side-btn exit" onclick="nav('home')">&larr; <span data-i18n="back_btn">VOLTAR</span></button>
+      </div>
+
+      <div class="status-col">
+        <div class="status-panel" id="statusPanel">
+          <div class="status-panel-head">
+            <h3 data-i18n="status_title">Status</h3>
+            <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          </div>
+          <div class="vn-log" id="vnLog">
+            <p class="empty" data-i18n="log_empty">Escolha uma ação ao lado para começar.</p>
+          </div>
+          <div id="reviewWrap" style="display:none;flex-direction:column;flex:1;"></div>
+        </div>
+        <div class="timer-chip">
+          <span class="eyebrow" data-i18n="timer_label">Tempo até a conclusão</span>
+          <span id="timerValue">--:--</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- PLUGIN MODAL -->
+<div class="modal-overlay" id="pluginModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 data-i18n="plugins_title">Plugins</h3>
+      <button class="modal-close" onclick="closePluginModal()">&times;</button>
+    </div>
+    <label class="field-label" data-i18n="add_github_label">Adicionar via GitHub</label>
+    <div class="plugin-source">
+      <input class="field-input" id="githubUrl" placeholder="https://github.com/usuario/plugin-nome">
+      <button class="btn primary" id="btnInstallGithub" onclick="addPluginGithub()" data-i18n="add_btn">Adicionar</button>
+    </div>
+    <label class="field-label" style="margin-top:12px;" data-i18n="or_local_label">Ou carregar do computador</label>
+    <div class="file-drop" onclick="pickPluginFolder()">
+      <span data-i18n="file_drop_text">Clique para escolher a pasta do plugin</span>
+    </div>
+    <div class="plugin-status-bar" id="pluginStatusBar"></div>
+    <div class="plugin-list" id="pluginList"></div>
+  </div>
+</div>
+
+<!-- SOBRE MODAL -->
+<div class="modal-overlay" id="aboutModal">
+  <div class="modal about-modal">
+    <div class="modal-head">
+      <h3 data-i18n="about_title">Sobre</h3>
+      <button class="modal-close" onclick="closeAboutModal()">&times;</button>
+    </div>
+
+    <div class="about-header">
+      <div class="about-logo">📖</div>
+      <div class="about-title">
+        <h2>Translate VN <span id="aboutCurrentVersion" class="about-version-tag">v…</span></h2>
+        <span data-i18n="about_tagline">Estúdio de tradução de visual novels Ren'Py</span>
+      </div>
+    </div>
+
+    <div class="about-section">
+      <div class="about-section-title" data-i18n="about_changelog">Notas de versão</div>
+      <div class="about-changelog">
+
+        <div class="changelog-entry">
+          <div class="changelog-version">
+            <span class="changelog-vtag">v0.3.1</span>
+            <span class="changelog-date">2026-08-04</span>
+          </div>
+          <ul class="changelog-items">
+            <li>Sistema de plugins instaláveis via GitHub e pasta local</li>
+            <li>Toggle ativar/desativar plugin sem reiniciar o app</li>
+            <li>Plugin Manager com descoberta automática e registry persistente</li>
+            <li>Barra de status de instalação com feedback em tempo real</li>
+            <li>Tela Sobre com changelog e canal de suporte</li>
+          </ul>
+        </div>
+
+        <div class="changelog-entry">
+          <div class="changelog-version">
+            <span class="changelog-vtag">v0.2.0</span>
+            <span class="changelog-date">2026-07</span>
+          </div>
+          <ul class="changelog-items">
+            <li>GUI desktop via pywebview (modo janela, sem console)</li>
+            <li>Provedores de tradução configuráveis com fallback automático</li>
+            <li>Paralelismo e retentativas na tradução com barra de progresso</li>
+            <li>Cancelamento de tradução em andamento</li>
+            <li>Revisão e edição manual de diálogos traduzidos</li>
+          </ul>
+        </div>
+
+        <div class="changelog-entry">
+          <div class="changelog-version">
+            <span class="changelog-vtag">v0.1.0</span>
+            <span class="changelog-date">2026-06</span>
+          </div>
+          <ul class="changelog-items">
+            <li>Extração e decompilação de arquivos .rpyc via unrpyc</li>
+            <li>Parser com filtragem de strings UI/hex/identificadores</li>
+            <li>Compilador no formato nativo translate strings: do Ren'Py</li>
+            <li>Patcher que aplica tradução em game/tl/&lt;idioma&gt;/</li>
+            <li>Deduplicação cross-file de strings duplicadas</li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="about-section">
+      <div class="about-section-title" data-i18n="about_links">Links</div>
+      <div class="about-links">
+        <a class="about-link-btn" href="https://github.com/ItaloNicacioDev/Translate_VN"
+           onclick="openExternal(this.href);return false;">⚙ GitHub</a>
+        <a class="about-link-btn" href="https://github.com/ItaloNicacioDev/Translate_VN/issues"
+           onclick="openExternal(this.href);return false;">🐛 Issues</a>
+        <a class="about-link-btn" href="https://github.com/ItaloNicacioDev/Translate_VN/releases"
+           onclick="openExternal(this.href);return false;">📦 Releases</a>
+        <a class="about-link-btn" href="#"
+           onclick="checkForUpdatesManually();return false;">🔄 <span data-i18n="about_check_update">Verificar atualização</span></a>
+      </div>
+    </div>
+
+    <div class="about-section">
+      <div class="about-section-title" data-i18n="about_support">Suporte &amp; Sugestões</div>
+      <div class="about-support">
+        <textarea id="feedbackText"
+          data-i18n-placeholder="feedback_placeholder"
+          placeholder="Descreva um bug, sugestão ou dúvida..."></textarea>
+        <div class="about-support-footer">
+          <span class="about-support-hint">
+            <span data-i18n="feedback_hint">Será aberto como issue em</span>
+            <a href="https://github.com/ItaloNicacioDev/Translate_VN/issues"
+               onclick="openExternal(this.href);return false;">github.com/…/issues</a>
+          </span>
+          <button class="about-send-btn" id="btnSendFeedback" onclick="sendFeedback()">
+            <span data-i18n="feedback_send">Abrir issue →</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ATUALIZAÇÃO MODAL -->
+<div class="modal-overlay" id="updateModal">
+  <div class="modal update-modal">
+    <div class="modal-head">
+      <h3 data-i18n="update_title">Nova atualização disponível</h3>
+      <button class="modal-close" onclick="closeUpdateModal()">&times;</button>
+    </div>
+
+    <div class="update-version-row">
+      <span class="from" id="updateFromVersion">v0.0.0</span>
+      <span>&rarr;</span>
+      <span class="to" id="updateToVersion">v0.0.0</span>
+    </div>
+
+    <div class="update-notes" id="updateNotes"></div>
+
+    <div id="updateProgressWrap" style="display:none;">
+      <div class="update-progress-track">
+        <div class="update-progress-fill" id="updateProgressFill"></div>
+      </div>
+      <div class="update-progress-label" id="updateProgressLabel">0%</div>
+    </div>
+
+    <div class="update-actions">
+      <button class="btn ghost" onclick="closeUpdateModal()" id="btnUpdateLater" data-i18n="update_later">Mais tarde</button>
+      <button class="btn primary" id="btnUpdateStart" onclick="startUpdateDownload()">
+        <span data-i18n="update_download_install">Baixar e instalar</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* ======================================================================
+     Tradutor VN — script principal
+     Obs.: o handler antigo de window.onerror engolia os erros (return true).
+     Agora só registra no console, para você conseguir ver o que quebra.
+     ====================================================================== */
+  window.onerror = function(msg, url, line, col){
+    console.error('ERRO JS:', msg, 'em', url, ':', line, ':', col);
+    return false;
+  };
+
+  /* ---------- Navegação ---------- */
+  window.nav = function nav(id){
+    try{
+      document.querySelectorAll('.screen').forEach(function(s){ s.classList.remove('active'); });
+      var el = document.getElementById('screen-'+id);
+      if(el) el.classList.add('active');
+      if(id==='abrir') renderRecentes();
+      if(id==='listar') renderProjects();
+      if(id==='idiomas') renderLangs();
+      if(id==='providers'){ loadAndRenderProviders(); loadAndRenderEngines(); }
+      if(id==='ai-local') loadAILocalConfig();
+      if(id==='model-browser') loadHuggingFaceModels();
+      if(id==='groq-config') loadGroqConfig();
+      if(id==='profiles') loadCreatorProfiles();
+      window.scrollTo({top:0,behavior:'smooth'});
+    }catch(e){
+      console.error(e);
+      alert('Erro ao navegar: ' + String(e));
+    }
+  };
+
+  const state = {
+    theme: 'dark',
+    uiLang: 'pt',
+    plugins: [],
+    currentProjectName: null,
+    defaultLanguage: 'pt_BR',
+    autoBackup: true,
+    languages: [],
+    projects: [],
+    reviewFilter: null,
+    enginesData: null,
+    activeEngine: null,
+    localModels: null,
+    localAIEnabled: false,
+    localAIInstalled: false,
+    localActivePath: '',
+    localActiveModelId: '',
+    localModelsDir: '',
+    localInstalledModels: [],
+    localCatalogModels: [],
+    localHfResults: [],
+    localInstallDestTouched: false,
+    localModelBusy: false,
+    creatorProfiles: [],
+    selectedProfileId: null,
+    updateInfo: null
+  };
+
+  const translations = {
+    pt: {
+      home_title:'Bem-vindo(a)', home_subtitle:"Seu estúdio de tradução de visual novels em Ren'Py.",
+      nav_new:'Novo projeto', nav_open:'Abrir projeto', nav_list:'Listar projetos', nav_langs:'Idiomas',
+      nav_plugins:'Plugins', nav_config:'Configurações', nav_exit:'SAIR', nav_about:'Sobre',
+      novo_title:'Novo projeto', novo_name_label:'Nome do projeto', novo_folder_label:'Pasta do jogo',
+      browse_btn:'Procurar', novo_hint:"Selecione a pasta do jogo (a que contém a pasta 'game') ou a própria pasta 'game'. O motor Ren'Py é detectado automaticamente ao criar o projeto.",
+      create_btn:'Criar projeto', cancel_btn:'Cancelar',
+      abrir_title:'Abrir projeto', search_label:'Buscar por nome', abrir_hint:'Lista todos os projetos salvos em',
+      listar_title:'Projetos',
+      idiomas_title:'Idiomas', idiomas_catalog_label:'Catálogo de idiomas disponíveis para tradução',
+      add_btn:'Adicionar', idiomas_hint:'O idioma marcado como padrão é usado automaticamente em novos projetos.',
+      lang_code_placeholder:'Código (ex: pt_BR)', lang_name_placeholder:'Nome (ex: Português (Brasil))',
+      config_title:'Configurações', dark_theme_title:'Tema escuro', dark_theme_desc:'Alterna a aparência de todo o aplicativo.',
+      auto_backup_title:'Backup automático', auto_backup_desc:'Sugere criar backup por padrão ao aplicar uma tradução.',
+      default_lang_title:'Idioma de tradução padrão', default_lang_desc:'Usado como destino sempre que um novo projeto é criado.',
+      save_config_btn:'Salvar configurações', config_saved_banner:'Configurações salvas.',
+      cache_folder_title:'Pasta de cache de tradução',
+      cache_folder_desc:'Onde o app guarda arquivos temporários de tradução (memória, lotes, etc.). Deixe vazio para usar o padrão do app. Escolha um disco diferente de C:\\ para não poluir o sistema.',
+      pick_folder_btn:'Escolher pasta',
+      retranslate_title:'Retraduzir todos os diálogos',
+      retranslate_desc:'Marca todos os diálogos do projeto como pendentes novamente, limpando traduções anteriores (útil se o idioma de origem foi corrigido e algumas falas ficaram com o idioma errado). Depois, rode a tradução normalmente.',
+      retranslate_btn:'Retraduzir tudo',
+      retranslate_confirm:'Isso vai limpar TODAS as traduções do projeto e marcar tudo como pendente. Continuar?',
+      retranslate_done:'{count} diálogo(s) marcado(s) como pendente.',
+      project_eyebrow:'Projeto', side_memory:'Memória de tradução', side_detect:'Detectar jogo', side_extract:'Extrair arquivos',
+      side_read:'Ler diálogos (indexar)', side_translate:'Traduzir automaticamente', side_review:'Revisar / editar diálogos',
+      side_generate:'Gerar pacote de tradução', side_apply:'Aplicar tradução', side_remove:'Remover tradução',
+      back_btn:'VOLTAR', status_title:'Status', log_empty:'Escolha uma ação ao lado para começar.',
+      timer_label:'Tempo até a conclusão', timer_done:'Concluído', system_label:'Sistema',
+      plugins_title:'Plugins', add_github_label:'Adicionar via GitHub', or_local_label:'Ou carregar do computador',
+      file_drop_text:'Clique para escolher a pasta do plugin', plugin_empty:'Nenhum plugin instalado ainda.',
+      plugin_source_github:'GitHub · ', plugin_source_local:'Local · computador',
+      plugin_enable:'Ativar plugin', plugin_disable:'Desativar plugin', plugin_uninstall:'Desinstalar',
+      plugin_url_empty:'Cole um link do GitHub antes de instalar.',
+      plugin_installing:'Instalando plugin...', plugin_install_ok:'Plugin instalado com sucesso!',
+      plugin_install_err:'Erro ao instalar plugin.',
+      plugin_picking:'Abrindo seletor de pasta...', plugin_enabling:'Ativando plugin...',
+      plugin_disabling:'Desativando plugin...', plugin_toggle_ok:'Status alterado com sucesso.',
+      plugin_toggle_err:'Erro ao alterar status.', plugin_uninstalling:'Desinstalando plugin...',
+      plugin_uninstall_ok:'Plugin removido com sucesso.', plugin_uninstall_err:'Erro ao remover plugin.',
+      plugin_confirm_uninstall:'Desinstalar o plugin "{name}"? Esta ação não pode ser desfeita.',
+      about_title:'Sobre', about_tagline:"Estúdio de tradução de visual novels Ren'Py",
+      about_changelog:'Notas de versão', about_links:'Links', about_support:'Suporte e Sugestões',
+      about_check_update:'Verificar atualização',
+      feedback_placeholder:'Descreva um bug, sugestão ou pedido de suporte...',
+      feedback_hint:'Será aberto como issue em', feedback_send:'Abrir issue →', feedback_empty:'Escreva sua mensagem antes de enviar.',
+      update_pill:'Atualização disponível', update_title:'Nova atualização disponível',
+      update_later:'Depois', update_download_install:'Baixar e instalar',
+      update_none:'Você já está na versão mais recente.',
+      alert_missing_fields:'Informe o nome do projeto e a pasta do jogo.',
+      alert_goodbye:'Até a próxima sessão de tradução.',
+      review_all:'Todos', review_translated:'Traduzidos', review_reviewed:'Revisados', review_pending:'Pendentes',
+      review_save:'Salvar', review_restore:'Restaurar', review_delete:'Excluir', review_empty:'Nenhum diálogo encontrado.',
+      cancel_translate_btn:'Cancelar', eta_calculating:'calculando...', cancelling_label:'Cancelando...',
+      nav_providers:'Provedores de Tradução', providers_title:'Provedores de Tradução',
+      engines_title:'Motores de Tradução', engines_hint:'Escolha o motor de tradução. Cada motor tem suas próprias configurações.',
+      nav_profiles:'Biblioteca de Perfis', profiles_title:'Biblioteca de Perfis de Criadores',
+      profiles_hint:"Perfis aprendidos automaticamente de criadores de VNs Ren'Py.",
+      profiles_empty:'Nenhum perfil de criador cadastrado ainda.',
+      profiles_created_at:'Criado em:', profiles_last_used:'Último uso:', profiles_games:'VNs reconhecidas',
+      profiles_engine:'Engine', profiles_view:'Ver detalhes', profiles_rename:'Renomear',
+      profiles_delete:'Excluir', profiles_confirm_delete:'Tem certeza que deseja excluir o perfil "{nome}"? Esta ação não pode ser desfeita.',
+      profiles_stats_total:'Total de perfis', profiles_stats_recognized:'Total de VNs reconhecidas',
+      delete_project_label:'Excluir projeto', add_open_label:'Abrir',
+      created_on:'criado em', created_at_label:'Criado em', empty_projects:'Nenhum projeto encontrado.',
+      confirm_delete_project:'Tem certeza que deseja excluir o projeto "{nome}"? Esta ação não pode ser desfeita.',
+      set_default_label:'Definir como padrão', default_badge:'padrão'
+    },
+    en: {
+      home_title:'Welcome', home_subtitle:"Your Ren'Py visual novel translation studio.",
+      nav_new:'New project', nav_open:'Open project', nav_list:'List projects', nav_langs:'Languages',
+      nav_plugins:'Plugins', nav_config:'Settings', nav_exit:'EXIT', nav_about:'About',
+      novo_title:'New project', novo_name_label:'Project name', novo_folder_label:'Game folder',
+      browse_btn:'Browse', novo_hint:"Select the game folder (the one containing the 'game' folder) or the 'game' folder itself. The Ren'Py engine is detected automatically when you create the project.",
+      create_btn:'Create project', cancel_btn:'Cancel',
+      abrir_title:'Open project', search_label:'Search by name', abrir_hint:'Lists every project saved under',
+      listar_title:'Projects',
+      idiomas_title:'Languages', idiomas_catalog_label:'Catalog of languages available for translation',
+      add_btn:'Add', idiomas_hint:'The language marked as default is used automatically for new projects.',
+      lang_code_placeholder:'Code (e.g. pt_BR)', lang_name_placeholder:'Name (e.g. Português (Brasil))',
+      config_title:'Settings', dark_theme_title:'Dark theme', dark_theme_desc:"Switches the whole app's appearance.",
+      auto_backup_title:'Automatic backup', auto_backup_desc:'Suggests creating a backup by default when applying a translation.',
+      default_lang_title:'Default translation language', default_lang_desc:'Used as the target whenever a new project is created.',
+      save_config_btn:'Save settings', config_saved_banner:'Settings saved.',
+      cache_folder_title:'Translation cache folder',
+      cache_folder_desc:'Where the app stores temporary translation files (memory, batches, etc.). Leave empty to use the app default. Pick a drive other than C:\\ to avoid cluttering the system drive.',
+      pick_folder_btn:'Choose folder',
+      retranslate_title:'Retranslate all dialogues',
+      retranslate_desc:'Marks all project dialogues as pending again, clearing previous translations (useful if the source language was fixed and some lines ended up in the wrong language). Then run the translation as usual.',
+      retranslate_btn:'Retranslate all',
+      retranslate_confirm:'This will clear ALL translations in the project and mark everything as pending. Continue?',
+      retranslate_done:'{count} dialogue(s) marked as pending.',
+      project_eyebrow:'Project', side_memory:'Translation memory', side_detect:'Detect game', side_extract:'Extract files',
+      side_read:'Read dialogue (index)', side_translate:'Translate automatically', side_review:'Review / edit dialogue',
+      side_generate:'Generate translation package', side_apply:'Apply translation', side_remove:'Remove translation',
+      back_btn:'BACK', status_title:'Status', log_empty:'Choose an action on the left to get started.',
+      timer_label:'Time to completion', timer_done:'Done', system_label:'System',
+      plugins_title:'Plugins', add_github_label:'Add via GitHub', or_local_label:'Or load from your computer',
+      file_drop_text:'Click to choose the plugin folder', plugin_empty:'No plugins installed yet.',
+      plugin_source_github:'GitHub · ', plugin_source_local:'Local · computer',
+      plugin_enable:'Enable plugin', plugin_disable:'Disable plugin', plugin_uninstall:'Uninstall',
+      plugin_url_empty:'Paste a GitHub repository link before installing.',
+      plugin_installing:'Installing plugin...', plugin_install_ok:'Plugin installed successfully!',
+      plugin_install_err:'Error installing plugin.',
+      plugin_picking:'Opening folder picker...', plugin_enabling:'Enabling plugin...',
+      plugin_disabling:'Disabling plugin...', plugin_toggle_ok:'Status changed successfully.',
+      plugin_toggle_err:'Error changing plugin status.', plugin_uninstalling:'Uninstalling plugin...',
+      plugin_uninstall_ok:'Plugin removed successfully.', plugin_uninstall_err:'Error removing plugin.',
+      plugin_confirm_uninstall:'Uninstall plugin "{name}"? This action cannot be undone.',
+      about_title:'About', about_tagline:"Ren'Py visual novel translation studio",
+      about_changelog:'Release notes', about_links:'Links', about_support:'Support & Suggestions',
+      about_check_update:'Check for update',
+      feedback_placeholder:'Describe a bug, suggestion, or support request...',
+      feedback_hint:'Will be opened as an issue at', feedback_send:'Open issue →', feedback_empty:'Write your message before sending.',
+      update_pill:'Update available', update_title:'New update available',
+      update_later:'Later', update_download_install:'Download and install',
+      update_none:'You are already on the latest version.',
+      alert_missing_fields:'Enter the project name and the game folder.',
+      alert_goodbye:'See you at the next translation session.',
+      review_all:'All', review_translated:'Translated', review_reviewed:'Reviewed', review_pending:'Pending',
+      review_save:'Save', review_restore:'Restore', review_delete:'Delete', review_empty:'No dialogue found.',
+      cancel_translate_btn:'Cancel', eta_calculating:'calculating...', cancelling_label:'Cancelling...',
+      nav_providers:'Translation Providers', providers_title:'Translation Providers',
+      engines_title:'Translation Engines', engines_hint:'Choose the translation engine. Each engine has its own settings.',
+      nav_profiles:'Creator Profiles', profiles_title:'Creator Profile Library',
+      profiles_hint:"Profiles automatically learned from Ren'Py VN creators.",
+      profiles_empty:'No creator profiles registered yet.',
+      profiles_created_at:'Created at:', profiles_last_used:'Last used:', profiles_games:'VNs recognized',
+      profiles_engine:'Engine', profiles_view:'View details', profiles_rename:'Rename',
+      profiles_delete:'Delete', profiles_confirm_delete:'Are you sure you want to delete profile "{nome}"? This action cannot be undone.',
+      profiles_stats_total:'Total profiles', profiles_stats_recognized:'Total VNs recognized',
+      delete_project_label:'Delete project', add_open_label:'Open',
+      created_on:'created on', created_at_label:'Created at', empty_projects:'No projects found.',
+      confirm_delete_project:'Are you sure you want to delete project "{nome}"? This action cannot be undone.',
+      set_default_label:'Set as default', default_badge:'default'
+    }
+  };
+
+  function tr(key){
+    var d = translations[state.uiLang] || translations.pt;
+    return (key in d) ? d[key] : (translations.pt[key] || key);
+  }
+
+  /* ---------- Utilidades ---------- */
+  function escapeHtml(text){
+    if(text === null || text === undefined) return '';
+    return String(text)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  var escHtml = escapeHtml;
+  /* argumento seguro para usar dentro de onclick="..." */
+  function q(value){ return escapeHtml(JSON.stringify(value)); }
+  function $(id){ return document.getElementById(id); }
+  function formatDate(iso){ return iso ? iso : '—'; }
+  function langName(code){ return code || '—'; }
+
+  /* ---------- Ponte com o Python (pywebview) ---------- */
+  window.callApi = async function callApi(method){
+    var args = Array.prototype.slice.call(arguments, 1);
+    try{
+      if(!window.pywebview || !window.pywebview.api){
+        console.warn('pywebview.api indisponível (rodando fora do app?) — chamada ignorada:', method);
+        return null;
+      }
+      if(typeof window.pywebview.api[method] !== 'function'){
+        console.warn('Método não existe no backend Python:', method);
+        return null;
+      }
+      var result = await window.pywebview.api[method].apply(null, args);
+      if(result && typeof result === 'object' && 'ok' in result){
+        if(!result.ok){ alert(result.error || ('Erro em ' + method)); return null; }
+        return ('data' in result) ? result.data : true;
+      }
+      return (result === undefined) ? true : result;
+    }catch(err){
+      console.error(err);
+      alert('Erro na API (' + method + '): ' + String(err));
+      return null;
+    }
+  };
+
+  window.onBackendLog = function(payload){ appendLogLine(payload.message, payload.level); };
+  window.onBackendProgress = function(p){
+    var pct = Math.max(0, Math.min(100, Number(p.percent || p.progress || 0)));
+    $('progressFill').style.width = pct + '%';
+    if(p.eta !== undefined && p.eta !== null) $('timerValue').textContent = p.eta;
+  };
+  window.onUpdateProgress = function(p){
+    var pct = Math.round(Number(p && p.percent !== undefined ? p.percent : p) || 0);
+    $('updateProgressFill').style.width = pct + '%';
+    $('updateProgressLabel').textContent = pct + '%';
+  };
+
+  function appendLogLine(text, level){
+    var log = $('vnLog');
+    if(!log) return;
+    showLogView(true);
+    var empty = log.querySelector('.empty');
+    if(empty) empty.remove();
+    var p = document.createElement('p');
+    p.className = 'line';
+    var cls = level === 'error' ? 'err' : (level === 'warning' ? 'warn' : '');
+    p.innerHTML = '<span class="who ' + cls + '">' + escapeHtml(tr('system_label')) + '&gt;</span> ' + escapeHtml(text);
+    log.appendChild(p);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function showBanner(id, text, isError){
+    var b = $(id);
+    if(!b) return;
+    b.textContent = text;
+    b.classList.toggle('error', !!isError);
+    b.classList.add('show');
+    clearTimeout(b._t);
+    b._t = setTimeout(function(){ b.classList.remove('show'); }, 3500);
+  }
+
+  /* ---------- Idioma da interface ---------- */
+  function applyLanguage(lang){
+    state.uiLang = lang;
+    document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
+    $('langOptPt').classList.toggle('active', lang==='pt');
+    $('langOptEn').classList.toggle('active', lang==='en');
+    document.querySelectorAll('[data-i18n]').forEach(function(el){
+      var k = el.getAttribute('data-i18n');
+      if(k in translations[lang]) el.textContent = translations[lang][k];
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach(function(el){
+      var k = el.getAttribute('data-i18n-placeholder');
+      if(k in translations[lang]) el.placeholder = translations[lang][k];
+    });
+    renderRecentes(); renderProjects(); renderLangs(); renderPlugins();
+  }
+  window.applyLanguage = applyLanguage;
+
+  /* ---------- Tema ---------- */
+  function setTheme(mode){
+    state.theme = mode;
+    document.documentElement.setAttribute('data-theme', mode);
+    $('iconDark').classList.toggle('on', mode==='dark');
+    $('iconLight').classList.toggle('on', mode==='light');
+    $('themeSwitch').classList.toggle('active', mode==='dark');
+  }
+  function toggleTheme(){ setTheme(state.theme==='dark' ? 'light' : 'dark'); }
+
+  /* ---------- Configurações gerais ---------- */
+  async function loadSettings(){
+    var s = await callApi('get_settings');
+    if(!s || typeof s !== 'object') return;
+    if(s.theme) setTheme(s.theme);
+    if(s.ui_language) applyLanguage(s.ui_language);
+    if(s.default_language) state.defaultLanguage = s.default_language;
+    if(typeof s.auto_backup === 'boolean'){
+      state.autoBackup = s.auto_backup;
+      $('autoBackupSwitch').classList.toggle('active', s.auto_backup);
+    }
+    if(s.translation_cache_folder !== undefined) $('translationCacheFolder').value = s.translation_cache_folder || '';
+  }
+  function toggleAutoBackup(){
+    state.autoBackup = !state.autoBackup;
+    $('autoBackupSwitch').classList.toggle('active', state.autoBackup);
+  }
+  async function salvarConfig(){
+    var ok = await callApi('save_settings', {
+      theme: state.theme,
+      ui_language: state.uiLang,
+      default_language: state.defaultLanguage,
+      auto_backup: state.autoBackup,
+      translation_cache_folder: $('translationCacheFolder').value.trim()
+    });
+    var b = $('configBanner');
+    b.textContent = ok === null && window.pywebview ? 'Falha ao salvar.' : tr('config_saved_banner');
+    b.classList.add('show');
+    setTimeout(function(){ b.classList.remove('show'); }, 2500);
+  }
+  async function escolherPasta(id){
+    var folder = await callApi('pick_folder');
+    if(folder && typeof folder === 'string') $(id).value = folder;
+  }
+  async function resetAllTranslations(){
+    if(!state.currentProjectName){ alert('Abra um projeto primeiro.'); return; }
+    if(!confirm(tr('retranslate_confirm'))) return;
+    var n = await callApi('reset_all_translations', state.currentProjectName);
+    if(n !== null){
+      var count = (typeof n === 'number') ? n : (n && n.count) || 0;
+      alert(tr('retranslate_done').replace('{count}', count));
+    }
+  }
+
+  /* ---------- Idiomas ---------- */
+  async function loadLanguages(){
+    var r = await callApi('list_languages');
+    if(Array.isArray(r)) state.languages = r;
+    if(!state.languages.length){
+      state.languages = [
+        {code:'pt_BR', name:'Português (Brasil)'},
+        {code:'en', name:'English'},
+        {code:'es', name:'Español'}
+      ];
+    }
+    renderLangs(); populateDefaultLangSelect();
+  }
+  function renderLangs(){
+    var wrap = $('langList');
+    if(!wrap) return;
+    wrap.innerHTML = state.languages.map(function(l){
+      var isDef = l.code === state.defaultLanguage;
+      return '<div class="lang-row"><div><strong>' + escapeHtml(l.name) + '</strong> <span class="flag">' + escapeHtml(l.code) + '</span></div>' +
+        '<div>' + (isDef ? '<span class="badge ok">' + tr('default_badge') + '</span>' :
+        '<button class="btn" onclick="setDefaultLanguage(' + q(l.code) + ')">' + tr('set_default_label') + '</button>') + '</div></div>';
+    }).join('');
+  }
+  function populateDefaultLangSelect(){
+    var sel = $('defaultLang');
+    if(!sel) return;
+    sel.innerHTML = state.languages.map(function(l){
+      return '<option value="' + escapeHtml(l.code) + '"' + (l.code===state.defaultLanguage?' selected':'') + '>' + escapeHtml(l.name) + '</option>';
+    }).join('');
+  }
+  async function setDefaultLanguage(code){
+    state.defaultLanguage = code;
+    await callApi('set_default_language', code);
+    renderLangs(); populateDefaultLangSelect();
+  }
+  async function addLang(){
+    var code = $('newLangCode').value.trim(), name = $('newLangName').value.trim();
+    if(!code || !name) return;
+    var r = await callApi('add_language', code, name);
+    if(r === null && window.pywebview) return;
+    if(!state.languages.some(function(l){ return l.code === code; })) state.languages.push({code:code, name:name});
+    $('newLangCode').value = ''; $('newLangName').value = '';
+    renderLangs(); populateDefaultLangSelect();
+  }
+
+  /* ---------- Projetos ---------- */
+  async function loadProjects(){
+    var r = await callApi('list_projects');
+    if(Array.isArray(r)) state.projects = r;
+    renderProjects(); renderRecentes();
+  }
+  function renderRecentes(){
+    var wrap = $('recentesList');
+    if(!wrap) return;
+    var busca = (($('abrirBusca') || {}).value || '').trim().toLowerCase();
+    var lista = state.projects.filter(function(p){ return String(p.name).toLowerCase().indexOf(busca) !== -1; });
+    wrap.innerHTML = lista.length ? lista.map(function(p){
+      return '<div class="list-row">' +
+        '<div class="meta"><strong>' + escapeHtml(p.name) + '</strong><span>' + escapeHtml(p.engine || '') + ' · ' + tr('created_on') + ' ' + escapeHtml(formatDate(p.created_at)) + '</span></div>' +
+        '<div style="display:flex;gap:6px;">' +
+        '<button class="btn" onclick="abrirExistente(' + q(p.name) + ')">' + tr('add_open_label') + '</button>' +
+        '<button class="btn danger" onclick="excluirProjeto(' + q(p.name) + ')">' + tr('delete_project_label') + '</button>' +
+        '</div></div>';
+    }).join('') : '<p class="plugin-empty">' + tr('empty_projects') + '</p>';
+  }
+  function renderProjects(){
+    var wrap = $('projectGrid');
+    if(!wrap) return;
+    wrap.innerHTML = state.projects.length ? state.projects.map(function(p){
+      return '<div class="project-card">' +
+        '<h3>' + escapeHtml(p.name) + '</h3>' +
+        '<p>' + escapeHtml(p.engine || '') + ' · v' + escapeHtml(p.version || '') + '</p>' +
+        '<span class="badge wip">' + escapeHtml(p.language_original || '—') + ' &rarr; ' + escapeHtml(p.language_translation || '—') + '</span>' +
+        '<p style="margin-top:10px;">' + tr('created_at_label') + ' ' + escapeHtml(formatDate(p.created_at)) + '</p>' +
+        '<div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap;">' +
+        '<button class="btn primary" onclick="abrirExistente(' + q(p.name) + ')">' + tr('add_open_label') + '</button>' +
+        '<button class="btn danger" onclick="excluirProjeto(' + q(p.name) + ')">' + tr('delete_project_label') + '</button></div>' +
+        '</div>';
+    }).join('') : '<p class="plugin-empty">' + tr('empty_projects') + '</p>';
+  }
+  async function abrirExistente(nome){
+    var project = await callApi('open_project', nome);
+    if(!project) return;
+    state.currentProjectName = nome;
+    $('projectName').textContent = nome;
+    $('langChip').style.display = 'block';
+    if(project && typeof project === 'object'){
+      $('langChipSource').textContent = project.language_original || '—';
+      $('langChipTl').textContent = project.language_translation ? ('→ ' + project.language_translation) : '—';
+    }
+    resetStatusPanel();
+    nav('project');
+  }
+  window.criarProjeto = async function(){
+    try{
+      var nome = $('novoNome').value.trim();
+      var pasta = $('novoPasta').value.trim();
+      if(!nome || !pasta){ alert(tr('alert_missing_fields')); return; }
+      var project = await callApi('new_project', nome, pasta);
+      if(!project) return;
+      await loadProjects();
+      abrirExistente(nome);
+    }catch(e){ console.error(e); alert('Erro ao criar projeto: ' + String(e)); }
+  };
+  window.excluirProjeto = async function(nome){
+    try{
+      if(!confirm(tr('confirm_delete_project').replace('{nome}', nome))) return;
+      await callApi('delete_project', nome);
+      await loadProjects();
+    }catch(e){ console.error(e); alert('Erro ao excluir projeto: ' + String(e)); }
+  };
+  async function saveLangOverride(){
+    var v = $('langOverrideInput').value.trim();
+    if(!v || !state.currentProjectName) return;
+    var r = await callApi('set_language_override', state.currentProjectName, v);
+    if(r !== null) $('langChipSource').textContent = v;
+  }
+
+  /* ---------- Ações do projeto ---------- */
+  var timerHandle = null, timerStart = 0;
+  function resetStatusPanel(){
+    $('vnLog').innerHTML = '<p class="empty">' + tr('log_empty') + '</p>';
+    $('progressFill').style.width = '0%';
+    $('timerValue').textContent = '--:--';
+    stopIndeterminateTimer(true);
+    showLogView(true);
+  }
+  function showLogView(show){
+    $('vnLog').style.display = show ? '' : 'none';
+    $('reviewWrap').style.display = show ? 'none' : 'flex';
+  }
+  function startIndeterminateTimer(){
+    stopIndeterminateTimer(true);
+    timerStart = Date.now();
+    timerHandle = setInterval(function(){
+      var s = Math.floor((Date.now()-timerStart)/1000);
+      $('timerValue').textContent = String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+    }, 500);
+  }
+  function stopIndeterminateTimer(silent){
+    if(timerHandle){ clearInterval(timerHandle); timerHandle = null; }
+    if(!silent) $('timerValue').textContent = tr('timer_done');
+  }
+  async function runAction(key, btnEl){
+    if(!state.currentProjectName){ alert('Abra um projeto primeiro.'); return; }
+    document.querySelectorAll('.side-btn').forEach(function(b){ b.classList.remove('active'); });
+    if(btnEl) btnEl.classList.add('active');
+    if(key === 'revisar'){ await openReview(); return; }
+    if(key === 'remover' && !confirm('Remover a tradução aplicada ao jogo?')) return;
+    showLogView(true);
+    appendLogLine('▶ ' + key + '...');
+    startIndeterminateTimer();
+    var r = await callApi('run_action', key, state.currentProjectName, { backup: state.autoBackup });
+    stopIndeterminateTimer();
+    if(r !== null) appendLogLine('✔ ' + key + ' ' + tr('timer_done').toLowerCase() + '.');
+    else appendLogLine('✖ ' + key + ' falhou ou o backend não respondeu.', 'error');
+    if(key === 'detectar' || key === 'ler') loadProjects();
+  }
+
+  /* ---------- Memória de tradução ---------- */
+  function setupMemorySearch(){
+    var inp = $('memorySearchInput');
+    if(!inp || inp._bound) return;
+    inp._bound = true;
+    inp.addEventListener('input', function(){
+      clearTimeout(inp._t);
+      inp._t = setTimeout(loadTranslationMemory, 300);
+    });
+  }
+  function toggleMemoryPanel(){
+    var p = $('translationMemoryPanel');
+    var open = p.style.display === 'none';
+    p.style.display = open ? 'block' : 'none';
+    if(open) loadTranslationMemory();
+  }
+  async function loadTranslationMemory(){
+    var list = $('memoryList');
+    var term = $('memorySearchInput').value.trim();
+    var r = await callApi('list_translation_memory', state.currentProjectName, term);
+    if(!Array.isArray(r) || !r.length){
+      list.innerHTML = '<p style="color:var(--text-faint);font-style:italic;">Memória vazia.</p>';
+      return;
+    }
+    list.innerHTML = r.slice(0, 200).map(function(m){
+      return '<div style="padding:4px 0;border-bottom:1px solid var(--border-soft);"><div>' + escapeHtml(m.source || m.original || '') +
+        '</div><div style="color:var(--accent);">' + escapeHtml(m.target || m.translation || '') + '</div></div>';
+    }).join('');
+  }
+
+  async function clearTranslationMemory(){
+    if(!confirm('Tem certeza que deseja limpar toda a memória de tradução? Esta ação não pode ser desfeita.')) return;
+    var r = await callApi('clear_translation_memory');
+    if(r !== null){
+      showBanner('memoryActionBanner', 'Memória de tradução limpa.');
+      loadTranslationMemory();
+    } else {
+      showBanner('memoryActionBanner', 'Falha ao limpar a memória de tradução.', true);
+    }
+  }
+
+  /* ---------- Revisão de diálogos ---------- */
+  async function openReview(){
+    showLogView(false);
+    state.reviewFilter = null;
+    renderReviewToolbar();
+    await renderReviewList();
+  }
+  function renderReviewToolbar(){
+    var opts = [[null,'review_all'],['translated','review_translated'],['reviewed','review_reviewed'],['pending','review_pending']];
+    var html = '<div class="review-toolbar">' + opts.map(function(o){
+      return '<button class="' + (state.reviewFilter===o[0]?'active':'') + '" onclick="setReviewFilter(' + q(o[0]) + ')">' + tr(o[1]) + '</button>';
+    }).join('') + '</div><div class="review-list" id="reviewList"></div>';
+    $('reviewWrap').innerHTML = html;
+  }
+  async function setReviewFilter(value){
+    state.reviewFilter = value;
+    renderReviewToolbar();
+    await renderReviewList();
+  }
+  async function renderReviewList(){
+    var r = await callApi('list_dialogues', state.currentProjectName, state.reviewFilter);
+    var wrap = $('reviewList');
+    if(!wrap) return;
+    if(!Array.isArray(r) || !r.length){ wrap.innerHTML = '<p class="plugin-empty">' + tr('review_empty') + '</p>'; return; }
+    wrap.innerHTML = r.map(function(d){
+      var id = d.id;
+      return '<div class="review-row"><div class="orig">' + escapeHtml(d.original || d.source || '') + '</div>' +
+        '<textarea id="dlg_' + escapeHtml(id) + '">' + escapeHtml(d.translation || d.target || '') + '</textarea>' +
+        '<div class="row-actions">' +
+        '<button onclick="saveDialogue(' + q(id) + ')">' + tr('review_save') + '</button>' +
+        '<button onclick="restoreDialogue(' + q(id) + ')">' + tr('review_restore') + '</button>' +
+        '<button class="danger" onclick="deleteDialogueTranslation(' + q(id) + ')">' + tr('review_delete') + '</button>' +
+        '</div></div>';
+    }).join('');
+  }
+  async function saveDialogue(id){
+    var ta = $('dlg_' + id);
+    if(ta) await callApi('save_dialogue', state.currentProjectName, id, ta.value);
+  }
+  async function restoreDialogue(id){
+    await callApi('restore_dialogue', state.currentProjectName, id);
+    await renderReviewList();
+  }
+  async function deleteDialogueTranslation(id){
+    await callApi('delete_dialogue_translation', state.currentProjectName, id);
+    await renderReviewList();
+  }
+
+  /* ---------- Motores de tradução ---------- */
+  async function loadAndRenderProviders(){ /* mantido por compatibilidade com nav() */ }
+  async function loadAndRenderEngines(){
+    var r = await callApi('get_engines');
+    if(r && typeof r === 'object'){
+      state.enginesData = r;
+      state.activeEngine = r.active || r.active_engine || state.activeEngine;
+    }
+    paintEngineButtons();
+  }
+  function paintEngineButtons(){
+    ['local','groq'].forEach(function(e){
+      var b = $(e==='local' ? 'btnEngineLocal' : 'btnEngineGroq');
+      var on = state.activeEngine === e;
+      b.classList.toggle('primary', on);
+    });
+    $('engineStatus').textContent = state.activeEngine ? ('Motor ativo: ' + (state.activeEngine==='local' ? 'IA Local (Offline)' : 'Groq API (Online)')) : 'Nenhum motor selecionado.';
+    var d = state.enginesData;
+    $('engineDetailStatus').textContent = d && d.status ? (typeof d.status === 'string' ? d.status : JSON.stringify(d.status)) : '—';
+  }
+  async function selectEngine(name){
+    state.activeEngine = name;
+    paintEngineButtons();
+    await callApi('set_active_engine', name);
+  }
+
+  /* IA Local */
+  function safeModelFolderName(modelId){
+    var raw = String(modelId || '').trim().replace(/\\/g, '/');
+    if(raw.indexOf('huggingface.co/') >= 0) raw = raw.split('huggingface.co/')[1];
+    raw = raw.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '');
+    var parts = raw.split('/').filter(function(p){ return !!p; });
+    if(parts.length > 2) parts = parts.slice(0, 2);
+    raw = parts.join('_');
+    raw = raw.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|[._]+$/g, '');
+    return raw || 'modelo_local';
+  }
+  function joinFsPath(base, child){
+    var b = String(base || '').trim();
+    if(!b) return String(child || '').trim();
+    b = b.replace(/[\\/]+$/, '');
+    return b + '\\' + String(child || '').replace(/^[\\/]+/, '');
+  }
+  function localInstallRoot(){
+    var input = $('aiLocalInstallDestInput');
+    var dest = input ? input.value.trim() : '';
+    if(!dest) dest = state.localModelsDir || '';
+    return dest;
+  }
+  function localModelTargetFor(modelId){
+    var root = localInstallRoot();
+    var folder = safeModelFolderName(modelId);
+    return root ? joinFsPath(root, folder) : '';
+  }
+  async function loadAILocalConfig(){
+    var c = await callApi('get_local_ai_config');
+    if(c && typeof c === 'object'){
+      state.localAIEnabled = !!c.enabled;
+      state.localAIInstalled = !!c.installed;
+      state.localActivePath = c.effective_path || c.model_path || '';
+      state.localActiveModelId = c.model_id || '';
+      state.localModelsDir = c.models_dir || state.localModelsDir || '';
+      state.localInstalledModels = Array.isArray(c.installed_models) ? c.installed_models : [];
+      state.localCatalogModels = Array.isArray(c.available_models) ? c.available_models : [];
+      if(c.model_path !== undefined) $('aiLocalModelPathInput').value = c.model_path || '';
+      if(c.device !== undefined) $('aiLocalDeviceGpu').checked = (c.device === 'cuda' || c.device === 'gpu');
+      if(c.batch_size) $('aiLocalBatchSize').value = c.batch_size;
+      if(c.source_lang) $('aiLocalSourceLang').value = c.source_lang;
+      if(c.target_lang) $('aiLocalTargetLang').value = c.target_lang;
+      var destInput = $('aiLocalInstallDestInput');
+      if(destInput && !state.localInstallDestTouched && !destInput.value.trim()){
+        destInput.value = state.localModelsDir || '';
+      }
+      renderDrives(c.drives);
+      renderInstalledLocalModels(state.localInstalledModels);
+      renderCatalogModels(state.localCatalogModels);
+      if(c.installed){
+        var info = '<strong style="color:var(--text-primary);">' + escapeHtml(c.model_name || 'Modelo local') + '</strong>';
+        var activeEntry = localActiveModelEntry();
+        if(activeEntry && activeEntry.source === 'manual'){
+          info += ' <span class="badge wip">Pasta manual</span>';
+        } else if(activeEntry && activeEntry.has_repo) {
+          info += ' <span class="badge ok">Atualizável</span>';
+        }
+        if(state.localActivePath){
+          info += '<div style="margin-top:4px;font-family:\'JetBrains Mono\',monospace;font-size:11px;word-break:break-all;">' + escapeHtml(state.localActivePath) + '</div>';
+        }
+        if(activeEntry && activeEntry.source === 'manual'){
+          info += '<div style="margin-top:4px;opacity:.8;">Pasta manual sem repositório vinculado: não é possível atualizar automaticamente por aqui. Para atualizar, baixe um modelo do catálogo.</div>';
+        }
+        $('aiLocalModelInfo').innerHTML = info;
+      } else {
+        $('aiLocalModelInfo').textContent = tr_ai('none');
+      }
+    }
+    paintLocalAI();
+  }
+  function renderDrives(drives){
+    var box = $('aiLocalDrivesList');
+    if(!box) return;
+    if(!Array.isArray(drives) || !drives.length){ box.textContent = ''; return; }
+    box.innerHTML = 'Discos disponíveis: ' + drives.map(function(d){
+      var label = (d.letter ? d.letter + ':' : (d.path || '')) + (d.type ? ' (' + d.type + ')' : '');
+      return '<span style="display:inline-block;margin-right:8px;padding:2px 8px;border:1px solid var(--border-soft);border-radius:999px;">' + escapeHtml(label) + '</span>';
+    }).join('');
+  }
+  function renderInstalledLocalModels(models){
+    var box = $('aiLocalInstalledList');
+    if(!box) return;
+    if(!Array.isArray(models) || !models.length){
+      box.innerHTML = '<p class="plugin-empty">Nenhum modelo instalado. Baixe um modelo no catálogo ou pesquise no Hugging Face abaixo.</p>';
+      return;
+    }
+    box.innerHTML = models.map(function(m, idx){
+      var active = !!m.is_active;
+      var badges = '';
+      if(active) badges += ' <span class="badge ok">Ativo</span>';
+      if(m.source === 'custom') badges += ' <span class="badge wip">Hugging Face</span>';
+      if(m.source === 'manual') badges += ' <span class="badge wip">Pasta manual</span>';
+      var info = m.repo_id ? ('Repositório: ' + m.repo_id) : 'Sem repositório vinculado';
+      var actions = '';
+      if(!active) actions += '<button class="btn btn-small" onclick="activateInstalledModel(' + idx + ')">Usar este modelo</button>';
+      if(m.has_repo) actions += '<button class="btn btn-small" onclick="updateLocalModelByIndex(' + idx + ')">Atualizar</button>';
+      actions += '<button class="btn btn-small" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);" onclick="removeLocalModelByIndex(' + idx + ')">Remover</button>';
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong>' + escapeHtml(m.name || m.model_id || 'Modelo') + badges + '</strong>' +
+          '<span style="display:block;word-break:break-all;">' + escapeHtml(m.path || '') + '</span>' +
+          '<span style="display:block;opacity:.75;">' + escapeHtml(info) + '</span>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' + actions + '</div>' +
+      '</div>';
+    }).join('');
+  }
+  function renderCatalogModels(models){
+    var box = $('aiLocalCatalogList');
+    if(!box) return;
+    if(!Array.isArray(models) || !models.length){
+      box.innerHTML = '<p class="plugin-empty">Nenhum modelo no catálogo.</p>';
+      return;
+    }
+    box.innerHTML = models.map(function(m, idx){
+      var size = m.size_mb ? (m.size_mb + ' MB') : '';
+      var langs = Array.isArray(m.languages) ? m.languages.join(', ') : (m.languages || '');
+      var installed = !!m.installed;
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong>' + escapeHtml(m.name || m.model_id) + (installed ? ' <span class="badge ok">Instalado</span>' : '') + '</strong>' +
+          '<span style="display:block;word-break:break-all;">' + escapeHtml((m.repo_id || '') + (size ? ' — ' + size : '')) + '</span>' +
+          (langs ? '<span style="display:block;opacity:.75;white-space:normal;">' + escapeHtml(langs) + '</span>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' +
+          '<button class="btn btn-small" onclick="downloadCatalogModel(' + idx + ')" id="btnInstallCatalog_' + idx + '">' + (installed ? 'Baixar novamente' : 'Baixar e usar') + '</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+  function renderHfResults(results){
+    var box = $('aiLocalHfResults');
+    if(!box) return;
+    if(!Array.isArray(results) || !results.length){
+      box.innerHTML = '<div style="color:var(--text-faint);">Nenhum modelo encontrado. Tente outro termo (ex.: m2m100, opus-mt, nllb).</div>';
+      return;
+    }
+    box.innerHTML = results.map(function(m, idx){
+      var compat = m.compatibility || 'untested';
+      var badge = compat === 'incompatible'
+        ? '<span class="badge" style="background:var(--danger-soft);color:var(--danger);">Incompatível</span>'
+        : (compat === 'tested' ? '<span class="badge ok">Testado</span>' : '<span class="badge wip">Não testado</span>');
+      var reason = m.compatibility_reason || '';
+      var downloads = (m.downloads !== undefined && m.downloads !== null) ? (' · ' + Number(m.downloads || 0).toLocaleString('pt-BR') + ' downloads') : '';
+      var disabled = compat === 'incompatible';
+      return '<div class="list-row" style="margin-bottom:8px;align-items:flex-start;">' +
+        '<div class="meta" style="flex:1;min-width:0;">' +
+          '<strong style="word-break:break-all;">' + escapeHtml(m.model_id || m.id || '') + ' ' + badge + '</strong>' +
+          '<span style="display:block;">' + escapeHtml((m.author || '') + (m.task ? ' · ' + m.task : '') + downloads) + '</span>' +
+          (reason ? '<span style="display:block;opacity:.75;white-space:normal;">' + escapeHtml(reason) + '</span>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">' +
+          '<button class="btn btn-small" ' + (disabled ? 'disabled title="Arquitetura não compatível com o motor local" ' : '') + 'onclick="downloadHfResult(' + idx + ')" id="btnInstallHf_' + idx + '">Baixar e usar</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+  function tr_ai(k){ return state.uiLang==='pt' ? 'Nenhum modelo instalado.' : 'No model installed.'; }
+  function localActiveModelEntry(){
+    var list = state.localInstalledModels || [];
+    for(var i=0;i<list.length;i++){ if(list[i] && list[i].is_active) return list[i]; }
+    var norm = function(p){ return String(p || '').trim().toLowerCase().replace(/[\\/]+$/,''); };
+    var path = norm(state.localActivePath);
+    var id = String(state.localActiveModelId || '').trim().toLowerCase();
+    for(var j=0;j<list.length;j++){
+      var m = list[j];
+      if(!m) continue;
+      if(path && norm(m.path) && norm(m.path) === path) return m;
+      if(id && m.model_id && String(m.model_id).toLowerCase() === id) return m;
+    }
+    return null;
+  }
+  function updateLocalModelButtonState(){
+    var upd = $('btnUpdateLocalModel'), rem = $('btnRemoveLocalModel');
+    var entry = localActiveModelEntry();
+    var busy = !!state.localModelBusy;
+    var canUpdate = state.localAIInstalled && entry && entry.has_repo;
+    if(upd){
+      upd.disabled = busy || !canUpdate;
+      upd.title = !state.localAIInstalled
+        ? 'Nenhum modelo ativo para atualizar.'
+        : (canUpdate
+          ? 'Baixar a revisão mais recente do repositório.'
+          : 'Este modelo está em uma pasta manual sem repositório do Hugging Face vinculado. Para atualizar, baixe um modelo do catálogo.');
+    }
+    if(rem) rem.disabled = busy || !state.localAIInstalled;
+  }
+  function paintLocalAI(){
+    $('aiLocalEnabledSwitch').classList.toggle('active', state.localAIEnabled);
+    $('aiLocalEngineStatus').textContent = state.localAIEnabled
+      ? ('IA Local: habilitada.' + (state.localAIInstalled ? '' : ' Nenhum modelo instalado.'))
+      : 'IA Local: desabilitada.';
+    updateLocalModelButtonState();
+  }
+  async function toggleLocalAIEnabled(){
+    var target = !state.localAIEnabled;
+    state.localAIEnabled = target;
+    paintLocalAI();
+    var r = await callApi('set_local_ai_enabled', target);
+    if(r === null){
+      state.localAIEnabled = !target;
+      paintLocalAI();
+    }
+  }
+  async function pickModelFolder(){
+    var f = await callApi('pick_folder');
+    if(f && typeof f === 'string'){
+      $('aiLocalModelPathInput').value = f;
+      await useTypedModelPath();
+    }
+  }
+  async function pickInstallFolder(){
+    var f = await callApi('pick_folder');
+    if(f && typeof f === 'string'){
+      $('aiLocalInstallDestInput').value = f;
+      state.localInstallDestTouched = true;
+    }
+  }
+  async function pickHFModelFolder(){ return pickModelFolder(); }
+  async function useTypedModelPath(){
+    var path = $('aiLocalModelPathInput').value.trim();
+    if(!path){ showBanner('aiLocalActionBanner', 'Informe a pasta do modelo.', true); return; }
+    var r = await callApi('set_local_model_path', path);
+    if(r === null){
+      showBanner('aiLocalActionBanner', 'Não foi possível usar a pasta. Verifique se contém um modelo CTranslate2 válido (model.bin e config.json).', true);
+      return;
+    }
+    if(r && r.valid === false){
+      showBanner('aiLocalActionBanner', 'Pasta inválida: ' + (r.error || 'modelo CTranslate2 não encontrado.'), true);
+      return;
+    }
+    showBanner('aiLocalActionBanner', 'Modelo ativo definido.');
+    await loadAILocalConfig();
+  }
+  async function activateInstalledModel(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m || !m.path) return;
+    var r = await callApi('set_local_model_path', m.path);
+    if(r === null || (r && r.valid === false)){
+      showBanner('aiLocalActionBanner', 'Não foi possível ativar o modelo.', true);
+      return;
+    }
+    showBanner('aiLocalActionBanner', 'Modelo ativo: ' + (m.name || m.model_id || ''));
+    await loadAILocalConfig();
+  }
+  async function saveLocalAIConfig(){
+    var r = await callApi('save_local_ai_config', {
+      enabled: state.localAIEnabled,
+      model_path: $('aiLocalModelPathInput').value.trim(),
+      device: $('aiLocalDeviceGpu').checked ? 'cuda' : 'cpu',
+      batch_size: parseInt($('aiLocalBatchSize').value, 10) || 8,
+      source_lang: $('aiLocalSourceLang').value,
+      target_lang: $('aiLocalTargetLang').value
+    });
+    if(r !== null){
+      showBanner('aiLocalActionBanner', 'Configurações salvas.');
+      await loadAILocalConfig();
+    }
+  }
+  function setLocalModelBusy(busy, label){
+    state.localModelBusy = !!busy;
+    updateLocalModelButtonState();
+    var searchBtn = $('btnSearchLocalModels');
+    if(searchBtn) searchBtn.disabled = !!busy;
+    if(busy && label) $('aiLocalDownloadStatus').textContent = label;
+  }
+  async function downloadCatalogModel(idx){
+    var m = (state.localCatalogModels || [])[idx];
+    if(!m) return;
+    await installLocalModel(m.model_id, localModelTargetFor(m.repo_id || m.model_id));
+  }
+  async function downloadHfResult(idx){
+    var m = (state.localHfResults || [])[idx];
+    if(!m) return;
+    var id = m.model_id || m.id || '';
+    if(!id) return;
+    await installLocalModel(id, localModelTargetFor(id));
+  }
+  async function installLocalModel(modelId, targetPath, allowIncompatible=false){
+    if(state.localModelBusy) return;
+    modelId = String(modelId || '').trim();
+    targetPath = String(targetPath || '').trim();
+    if(!modelId){
+      showBanner('aiLocalActionBanner', 'Escolha um modelo para baixar.', true);
+      return;
+    }
+    if(!targetPath){
+      showBanner('aiLocalActionBanner', 'Escolha a pasta de destino para novos downloads.', true);
+      return;
+    }
+    $('aiLocalDownloadProgress').style.width = '0%';
+    setLocalModelBusy(true, 'Baixando ' + modelId + '...');
+    var r = await callApi('install_local_model', modelId, targetPath, allowIncompatible);
+    if(r === null){
+      setLocalModelBusy(false);
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      return;
+    }
+    if(r && r.incompatible === true){
+      setLocalModelBusy(false);
+      var ok = confirm(r.warning + '\n\nEste formato não é compatível com o motor CTranslate2 e não funcionará para tradução local.\n\nDeseja baixar mesmo assim?');
+      if(!ok){
+        $('aiLocalDownloadStatus').textContent = 'Cancelado.';
+        showBanner('aiLocalActionBanner', 'Download cancelado pelo usuário.', true);
+        return;
+      }
+      r = await callApi('install_local_model', modelId, targetPath, true);
+      if(r === null){
+        setLocalModelBusy(false);
+        $('aiLocalDownloadStatus').textContent = 'Falhou.';
+        showBanner('aiLocalActionBanner', 'Falha ao baixar/instalar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+        return;
+      }
+    }
+    setLocalModelBusy(false);
+    $('aiLocalDownloadProgress').style.width = '100%';
+    $('aiLocalDownloadStatus').textContent = 'Concluído.';
+    showBanner('aiLocalActionBanner', ((r && r.updated) ? 'Modelo atualizado: ' : 'Modelo baixado e ativado: ') + ((r && r.name) || modelId));
+    await loadAILocalConfig();
+  }
+  async function updateLocalModel(modelId, path){
+    if(state.localModelBusy) return;
+    modelId = modelId || '';
+    path = path || '';
+    var entry = null;
+    if(!modelId && !path){
+      entry = localActiveModelEntry();
+      path = (entry && entry.path) || state.localActivePath || $('aiLocalModelPathInput').value.trim();
+      modelId = (entry && entry.model_id) || state.localActiveModelId || '';
+    } else {
+      var list = state.localInstalledModels || [];
+      var norm = function(p){ return String(p || '').trim().toLowerCase().replace(/[\\/]+$/,''); };
+      for(var i=0;i<list.length;i++){
+        var m = list[i];
+        if(!m) continue;
+        if((path && norm(m.path) === norm(path)) || (modelId && m.model_id === modelId)){ entry = m; break; }
+      }
+    }
+    if(!path && !modelId){
+      showBanner('aiLocalActionBanner', 'Nenhum modelo ativo para atualizar.', true);
+      return;
+    }
+    if(entry && !entry.has_repo){
+      showBanner('aiLocalActionBanner', 'Este modelo está em uma pasta manual e não está vinculado a um repositório do Hugging Face, portanto não pode ser atualizado automaticamente. Para atualizar, baixe um modelo do catálogo.', true);
+      return;
+    }
+    if(!confirm('Atualizar o modelo? O download da revisão mais recente pode demorar e o modelo ficará indisponível durante a atualização.')) return;
+    $('aiLocalDownloadProgress').style.width = '0%';
+    setLocalModelBusy(true, 'Atualizando modelo...');
+    var r = await callApi('update_local_model', modelId, path);
+    setLocalModelBusy(false);
+    if(r !== null){
+      $('aiLocalDownloadProgress').style.width = '100%';
+      $('aiLocalDownloadStatus').textContent = 'Concluído.';
+      showBanner('aiLocalActionBanner', 'Modelo atualizado: ' + ((r && r.name) || modelId || path));
+      await loadAILocalConfig();
+    } else {
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      showBanner('aiLocalActionBanner', 'Falha ao atualizar o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+    }
+  }
+  async function updateLocalModelByIndex(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m) return;
+    await updateLocalModel(m.model_id || '', m.path || '');
+  }
+  async function removeLocalModel(modelId, path){
+    if(state.localModelBusy) return;
+    modelId = modelId || '';
+    path = path || '';
+    if(!modelId && !path){
+      path = state.localActivePath || $('aiLocalModelPathInput').value.trim();
+      modelId = state.localActiveModelId || '';
+    }
+    if(!path && !modelId){
+      showBanner('aiLocalActionBanner', 'Nenhum modelo para remover.', true);
+      return;
+    }
+    var label = path || modelId;
+    if(!confirm('Remover o modelo de "' + label + '"? Os arquivos do modelo serão apagados do disco.')) return;
+    setLocalModelBusy(true, 'Removendo modelo...');
+    var r = await callApi('remove_local_model', modelId, path);
+    setLocalModelBusy(false);
+    if(r !== null){
+      $('aiLocalDownloadProgress').style.width = '0%';
+      $('aiLocalDownloadStatus').textContent = 'Pronto.';
+      showBanner('aiLocalActionBanner', 'Modelo removido.');
+      await loadAILocalConfig();
+    } else {
+      $('aiLocalDownloadStatus').textContent = 'Falhou.';
+      showBanner('aiLocalActionBanner', 'Falha ao remover o modelo. Veja o detalhe exibido pelo aplicativo.', true);
+    }
+  }
+  async function removeLocalModelByIndex(idx){
+    var m = (state.localInstalledModels || [])[idx];
+    if(!m) return;
+    await removeLocalModel(m.model_id || '', m.path || '');
+  }
+  async function searchAvailableModels(){
+    var input = $('aiLocalSearchInput');
+    var query = input ? input.value.trim() : '';
+    var box = $('aiLocalHfResults');
+    if(box) box.innerHTML = '<p class="plugin-empty">Buscando modelos no Hugging Face...</p>';
+    var btn = $('btnSearchLocalModels');
+    if(btn) btn.disabled = true;
+    var r = await callApi('search_hf_models', query, null, 'translation', 30);
+    if(btn) btn.disabled = false;
+    var results = null;
+    if(Array.isArray(r)) results = r;
+    else if(r && Array.isArray(r.data)) results = r.data;
+    if(results === null){
+      if(box) box.innerHTML = '<div style="color:var(--danger);">Não foi possível buscar modelos. Verifique a conexão com a internet.</div>';
+      return;
+    }
+    state.localHfResults = results;
+    renderHfResults(state.localHfResults);
+  }
+  window.onLocalModelProgress = function(p){
+    var pct = Math.round(Number(p && p.percent !== undefined ? p.percent : p) || 0);
+    if(pct < 0) pct = 0;
+    if(pct > 100) pct = 100;
+    var fill = $('aiLocalDownloadProgress'), status = $('aiLocalDownloadStatus');
+    if(fill) fill.style.width = pct + '%';
+    if(status){
+      var label = p && p.status ? p.status : '';
+      status.textContent = label ? (pct + '% — ' + label) : (pct + '%');
+    }
+  };
+
+  /* Groq */
+  async function loadGroqConfig(){
+    var c = await callApi('get_groq_config');
+    if(c && typeof c === 'object'){
+      if(c.base_url) $('groqBaseUrlInput').value = c.base_url;
+      if(c.instructions !== undefined) $('groqInstructionsInput').value = c.instructions || '';
+      if(c.source_lang) $('groqSourceLang').value = c.source_lang;
+      if(c.target_lang) $('groqTargetLang').value = c.target_lang;
+      if(Array.isArray(c.models)) renderGroqModels(c.models, $('groqModelSelect'), c.model);
+      $('groqCredentialStatus').textContent = c.has_key ? 'Chave salva no cofre.' : 'Nenhuma chave salva.';
+    } else {
+      $('groqCredentialStatus').textContent = 'Nenhuma chave salva.';
+    }
+  }
+  function renderGroqModels(models, selectEl, selected){
+    selectEl.innerHTML = models.length ? models.map(function(m){
+      var id = (typeof m === 'string') ? m : (m.id || m.name);
+      return '<option value="' + escapeHtml(id) + '"' + (id===selected?' selected':'') + '>' + escapeHtml(id) + '</option>';
+    }).join('') : '<option value="">Nenhum modelo</option>';
+    $('groqModelCount').textContent = models.length ? (models.length + ' modelos') : '';
+    $('groqModelsList').innerHTML = models.length ? models.map(function(m){
+      return '<div>' + escapeHtml(typeof m === 'string' ? m : (m.id || m.name)) + '</div>';
+    }).join('') : '<div style="color:var(--text-faint);">Carregue sua chave de API para ver os modelos disponíveis.</div>';
+  }
+  function onGroqApiKeyInput(){
+    var v = $('groqApiKeyInput').value;
+    $('groqCredentialStatus').textContent = v ? 'Chave digitada (ainda não salva).' : 'Verificando credencial...';
+  }
+  async function saveGroqApiKey(){
+    var key = $('groqApiKeyInput').value.trim();
+    if(!key){ showBanner('groqActionBanner', 'Cole a chave antes de salvar.', true); return; }
+    var r = await callApi('save_groq_config', {
+      api_key: key,
+      base_url: $('groqBaseUrlInput').value.trim(),
+      model: $('groqModelSelect').value,
+      instructions: $('groqInstructionsInput').value,
+      source_lang: $('groqSourceLang').value,
+      target_lang: $('groqTargetLang').value
+    });
+    if(r !== null){
+      $('groqApiKeyInput').value = '';
+      $('groqCredentialStatus').textContent = 'Chave salva no cofre.';
+      showBanner('groqActionBanner', 'Chave salva.');
+    }
+  }
+  async function testGroqConnection(){
+    var r = await callApi('test_groq_connection');
+    showBanner('groqActionBanner', r !== null ? 'Conexão OK.' : 'Falha na conexão.', r === null);
+  }
+  async function listGroqModels(){
+    var r = await callApi('list_groq_models');
+    if(Array.isArray(r)) renderGroqModels(r, $('groqModelSelect'));
+    else showBanner('groqActionBanner', 'Não foi possível listar os modelos.', true);
+  }
+  async function clearGroqApiKey(){
+    if(!confirm('Apagar a chave de API salva?')) return;
+    var r = await callApi('clear_groq_api_key');
+    if(r !== null){
+      $('groqCredentialStatus').textContent = 'Nenhuma chave salva.';
+      showBanner('groqActionBanner', 'Chave removida.');
+    }
+  }
+  function openGroqConsole(){ openExternal('https://console.groq.com/keys'); }
+
+  /* Hugging Face */
+  async function loadHuggingFaceModels(){
+    try{
+      var r = await callApi('load_huggingface_models');
+      var box = $('hfLoadContainer');
+      if(!r){
+        box.innerHTML = '<div style="color:var(--danger);font-size:13px;">Falha ao iniciar o navegador Hugging Face.</div>';
+      } else {
+        box.innerHTML = '';
+      }
+    }catch(e){
+      console.error('Erro ao abrir navegador Hugging Face:', e);
+      var box = $('hfLoadContainer');
+      if(box) box.innerHTML = '<div style="color:var(--danger);font-size:13px;">Erro ao abrir o Hugging Face.</div>';
+    }
+  }
+  async function hfBack(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfForward(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfRefresh(){ try{ await callApi('load_huggingface_models', window.location.href); }catch(e){ console.error(e); } }
+  async function hfClose(){ try{ await callApi('load_translatevn_ui'); }catch(e){ console.error(e); } }
+  async function returnToTranslateVN(){ try{ await callApi('load_translatevn_ui'); }catch(e){ console.error(e); } }
+  window.onHfUrlChanged = function(url){ $('hfUrlDisplay').textContent = url || ''; };
+
+  /* ---------- Perfis de criadores ---------- */
+  function profilesBack(){
+    if($('profilesDetail').style.display === 'block'){
+      $('profilesDetail').style.display = 'none';
+      $('profilesList').style.display = 'block';
+      state.selectedProfileId = null;
+    } else nav('home');
+  }
+  window.loadCreatorProfiles = async function(){
+    try{
+      var result = await callApi('list_creator_profiles');
+      if(Array.isArray(result)) state.creatorProfiles = result;
+      window.renderCreatorProfiles();
+      window.loadCreatorProfileStats();
+    }catch(e){ console.error(e); alert('Erro ao carregar perfis: ' + String(e)); }
+  };
+  window.loadCreatorProfileStats = async function(){
+    try{
+      var result = await callApi('creator_profile_stats');
+      if(result && typeof result === 'object'){
+        $('profilesStatTotalVal').textContent = result.total_profiles || 0;
+        $('profilesStatRecognizedVal').textContent = result.total_games_recognized || 0;
+      }
+    }catch(e){ console.error(e); }
+  };
+  window.renderCreatorProfiles = function(){
+    var wrap = $('profilesList');
+    if(!wrap) return;
+    var lista = state.creatorProfiles || [];
+    if(!lista.length){ wrap.innerHTML = '<p class="plugin-empty">' + tr('profiles_empty') + '</p>'; return; }
+    wrap.innerHTML = lista.map(function(p){
+      return '<div class="list-row" style="cursor:pointer;" onclick="window.selectProfile(' + q(p.profile_id) + ')">' +
+        '<div class="meta"><strong>' + escapeHtml(p.profile_name) + '</strong>' +
+        '<span>' + escapeHtml(p.engine || '') + ' · ' + tr('profiles_games') + ': ' + (p.games_recognized || 0) + '</span></div>' +
+        '<div style="display:flex;gap:6px;">' +
+        '<button class="btn ghost" onclick="event.stopPropagation(); window.renomearPerfil(' + q(p.profile_id) + ',' + q(p.profile_name) + ')">' + tr('profiles_rename') + '</button>' +
+        '<button class="btn danger" onclick="event.stopPropagation(); window.confirmarExcluirPerfil(' + q(p.profile_id) + ',' + q(p.profile_name) + ')">' + tr('profiles_delete') + '</button>' +
+        '</div></div>';
+    }).join('');
+  };
+  window.selectProfile = async function(profileId){
+    try{
+      state.selectedProfileId = profileId;
+      var p = await callApi('get_creator_profile', profileId);
+      if(!p) return;
+      $('profilesList').style.display = 'none';
+      $('profilesDetail').style.display = 'block';
+      $('detailProfileName').textContent = p.profile_name || '';
+      $('detailProfileId').textContent = p.profile_id || '';
+      $('detailCreatedAt').textContent = (p.metadata && p.metadata.created_at) || '—';
+      $('detailLastUsed').textContent = (p.metadata && p.metadata.last_used) || '—';
+      $('detailGamesRecognized').textContent = (p.metadata && p.metadata.games_recognized) || 0;
+      $('detailFingerprint').textContent = JSON.stringify(p.creator_fingerprint || {}, null, 2);
+      $('detailTranslation').textContent = JSON.stringify(p.translation_structure || {}, null, 2);
+      $('detailInstall').textContent = JSON.stringify(p.installation_rules || {}, null, 2);
+    }catch(e){ console.error(e); alert('Erro ao abrir perfil: ' + String(e)); }
+  };
+  window.confirmarExcluirPerfil = async function(profileId, profileName){
+    try{
+      if(!confirm(tr('profiles_confirm_delete').replace('{nome}', profileName))) return;
+      var result = await callApi('delete_creator_profile', profileId);
+      if(result){
+        state.selectedProfileId = null;
+        $('profilesList').style.display = 'block';
+        $('profilesDetail').style.display = 'none';
+        await window.loadCreatorProfiles();
+      }
+    }catch(e){ console.error(e); alert('Erro ao excluir perfil: ' + String(e)); }
+  };
+  window.excluirPerfilAtual = async function(){
+    if(!state.selectedProfileId) return;
+    var p = (state.creatorProfiles || []).find(function(x){ return x.profile_id === state.selectedProfileId; });
+    await window.confirmarExcluirPerfil(state.selectedProfileId, p ? p.profile_name : state.selectedProfileId);
+  };
+  window.renomearPerfil = async function(profileId, currentName){
+    try{
+      var novoNome = prompt(tr('profiles_rename') + '\n' + currentName, currentName);
+      if(!novoNome || novoNome.trim() === currentName) return;
+      var result = await callApi('rename_creator_profile', profileId, novoNome.trim());
+      if(result){
+        await window.loadCreatorProfiles();
+        if(state.selectedProfileId === profileId) window.selectProfile(profileId);
+      }
+    }catch(e){ console.error(e); alert('Erro ao renomear perfil: ' + String(e)); }
+  };
+  window.editarPerfilNome = async function(){
+    if(!state.selectedProfileId) return;
+    var p = (state.creatorProfiles || []).find(function(x){ return x.profile_id === state.selectedProfileId; });
+    if(p) await window.renomearPerfil(state.selectedProfileId, p.profile_name);
+  };
+
+  /* ---------- Plugins ---------- */
+  function openPluginModal(){ $('pluginModal').classList.add('show'); loadPlugins(); }
+  function closePluginModal(){ $('pluginModal').classList.remove('show'); }
+  function pluginStatus(msg, kind){
+    var b = $('pluginStatusBar');
+    b.textContent = msg;
+    b.className = 'plugin-status-bar show ' + (kind || 'info');
+    clearTimeout(b._t);
+    if(kind !== 'info') b._t = setTimeout(function(){ b.classList.remove('show'); }, 3500);
+  }
+  async function loadPlugins(){
+    var r = await callApi('list_plugins');
+    if(Array.isArray(r)) state.plugins = r;
+    renderPlugins();
+  }
+  function renderPlugins(){
+    var wrap = $('pluginList');
+    if(!wrap) return;
+    $('pluginHomeCount').innerHTML = state.plugins.length ? String(state.plugins.length) : '&rarr;';
+    wrap.innerHTML = state.plugins.length ? state.plugins.map(function(p){
+      var src = p.source === 'github' ? (tr('plugin_source_github') + escapeHtml(p.url || '')) : tr('plugin_source_local');
+      return '<div class="plugin-item"><div class="plugin-item-info"><strong>' + escapeHtml(p.name) + '</strong>' +
+        '<div class="plugin-meta">' + src + '</div></div>' +
+        '<div class="plugin-item-actions">' +
+        '<div class="switch ' + (p.enabled ? 'active' : '') + '" title="' + (p.enabled ? tr('plugin_disable') : tr('plugin_enable')) + '" onclick="togglePlugin(' + q(p.name) + ',' + (!p.enabled) + ')"><div class="knob"></div></div>' +
+        '<button class="plugin-remove" title="' + tr('plugin_uninstall') + '" onclick="removePlugin(' + q(p.name) + ')">&times;</button>' +
+        '</div></div>';
+    }).join('') : '<p class="plugin-empty">' + tr('plugin_empty') + '</p>';
+  }
+  async function addPluginGithub(){
+    var url = $('githubUrl').value.trim();
+    if(!url){ pluginStatus(tr('plugin_url_empty'), 'error'); return; }
+    pluginStatus(tr('plugin_installing'), 'info');
+    var r = await callApi('install_plugin_github', url);
+    if(r !== null){ pluginStatus(tr('plugin_install_ok'), 'success'); $('githubUrl').value = ''; await loadPlugins(); }
+    else pluginStatus(tr('plugin_install_err'), 'error');
+  }
+  async function pickPluginFolder(){
+    pluginStatus(tr('plugin_picking'), 'info');
+    var r = await callApi('install_plugin_local');
+    if(r !== null){ pluginStatus(tr('plugin_install_ok'), 'success'); await loadPlugins(); }
+    else pluginStatus(tr('plugin_install_err'), 'error');
+  }
+  async function togglePlugin(name, enabled){
+    pluginStatus(enabled ? tr('plugin_enabling') : tr('plugin_disabling'), 'info');
+    var r = await callApi('toggle_plugin', name, enabled);
+    if(r !== null){ pluginStatus(tr('plugin_toggle_ok'), 'success'); await loadPlugins(); }
+    else pluginStatus(tr('plugin_toggle_err'), 'error');
+  }
+  async function removePlugin(name){
+    if(!confirm(tr('plugin_confirm_uninstall').replace('{name}', name))) return;
+    pluginStatus(tr('plugin_uninstalling'), 'info');
+    var r = await callApi('remove_plugin', name);
+    if(r !== null){ pluginStatus(tr('plugin_uninstall_ok'), 'success'); await loadPlugins(); }
+    else pluginStatus(tr('plugin_uninstall_err'), 'error');
+  }
+
+  /* ---------- Sobre / Atualizações / Feedback ---------- */
+  function openExternal(url){
+    if(window.pywebview && window.pywebview.api && typeof window.pywebview.api.open_external === 'function'){
+      window.pywebview.api.open_external(url);
+    } else {
+      window.open(url, '_blank');
+    }
+  }
+  async function openAboutModal(){
+    $('aboutModal').classList.add('show');
+    var v = await callApi('get_app_version');
+    if(v) $('aboutCurrentVersion').textContent = 'v' + String(v.version || v).replace(/^v/, '');
+  }
+  function closeAboutModal(){ $('aboutModal').classList.remove('show'); }
+  function sendFeedback(){
+    var txt = $('feedbackText').value.trim();
+    if(!txt){ alert(tr('feedback_empty')); return; }
+    var title = txt.split('\n')[0].slice(0, 80);
+    openExternal('https://github.com/ItaloNicacioDev/Translate_VN/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(txt));
+  }
+  function applyUpdateInfo(info){
+    state.updateInfo = info;
+    $('updateFromVersion').textContent = 'v' + String(info.current || '').replace(/^v/, '');
+    $('updateToVersion').textContent = 'v' + String(info.latest || '').replace(/^v/, '');
+    $('updateNotes').textContent = info.notes || '';
+    $('updatePill').classList.add('show');
+  }
+  async function checkForUpdates(silent){
+    var info = await callApi('check_for_updates');
+    if(info && info.available){ applyUpdateInfo(info); if(!silent) openUpdateModal(); }
+    else if(!silent && info !== null) alert(tr('update_none'));
+  }
+  function checkForUpdatesManually(){ checkForUpdates(false); }
+  function openUpdateModal(){ $('updateModal').classList.add('show'); }
+  function closeUpdateModal(){ $('updateModal').classList.remove('show'); }
+  async function startUpdateDownload(){
+    $('updateProgressWrap').style.display = 'block';
+    $('btnUpdateStart').disabled = true;
+    var r = await callApi('start_update_download');
+    if(r === null){ $('btnUpdateStart').disabled = false; }
+  }
+  async function sairApp(){
+    alert(tr('alert_goodbye'));
+    var r = await callApi('exit_app');
+    if(r === null) window.close();
+  }
+
+  /* ---------- Inicialização ---------- */
+  var booted = false;
+  async function boot(){
+    if(booted) return;
+    booted = true;
+    setupMemorySearch();
+    await loadSettings();
+    await loadLanguages();
+    await loadProjects();
+    await loadPlugins();
+    checkForUpdates(true);
+  }
+  // Funciona dentro do pywebview (evento) e também abrindo o HTML no navegador (para testar a UI)
+  window.addEventListener('pywebviewready', boot);
+  document.addEventListener('DOMContentLoaded', function(){
+    setTheme('dark');
+    renderLangs(); populateDefaultLangSelect(); renderPlugins();
+    setTimeout(function(){ if(!window.pywebview) boot(); }, 800);
+  });
+</script>
+
+</body>
+</html>
