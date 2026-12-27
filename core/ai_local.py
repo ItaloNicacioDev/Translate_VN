@@ -367,10 +367,28 @@ class LocalAIEngine(TranslationEngine):
         kind, sp = tok
         # O M2M100 devolve o token de idioma alvo no início da hipótese.
         # Ele não faz parte do texto traduzido e precisa ser removido.
+        # Filtra tokens completos do tipo __pt__ antes do decode.
         clean = [t for t in tokens if not re.fullmatch(r"__[A-Za-z_]+__", t)]
         if kind == "sentencepiece":
-            return sp.decode(clean)
-        return " ".join(clean)
+            decoded = sp.decode(clean)
+        else:
+            decoded = " ".join(clean)
+        # Limpeza pós-decode: remove tokens de idioma alvo soltos que podem
+        # aparecer quando o sentencepiece divide __pt__ em peças menores
+        # (ex.: "_", "_pt", "__") que escapam do filtro acima. Remove
+        # ocorrências isoladas do código de idioma (ex.: "pt ", " pt ")
+        # bem como padrões repetidos de códigos de idioma.
+        target = AIModelManager.to_m2m100_code(self._target_language) or ""
+        if target:
+            # Remove tokens de idioma alvo soltos (com ou sem espaços)
+            decoded = re.sub(
+                rf"\b{re.escape(target)}\b(?:\s+\b{re.escape(target)}\b)*",
+                "",
+                decoded,
+            ).strip()
+            # Colapsa espaços múltiplos deixados pela remoção
+            decoded = re.sub(r"\s+", " ", decoded).strip()
+        return decoded
 
     @staticmethod
     def _m2m_lang_token(code: str) -> str:

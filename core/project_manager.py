@@ -155,23 +155,46 @@ class ProjectManager:
 
         projects = []
 
-        for folder in self.projects_folder.iterdir():
-
-            if folder.is_dir():
-
-                project_file = folder / "project.json"
-
-                if project_file.exists():
-
-                    with open(
-                        project_file,
-                        "r",
-                        encoding="utf-8"
-                    ) as file:
-
-                        projects.append(
-                            json.load(file)
-                        )
+        # Lê do banco de dados como fonte da verdade (evita pastas órfãs
+        # que permanecem no sistema de arquivos após exclusão ou falha
+        # parcial do delete).
+        try:
+            rows = self.database.fetch_all(
+                """
+                SELECT name, engine, version, game_path,
+                       language_original, language_translation,
+                       created_at, updated_at
+                FROM projects
+                ORDER BY updated_at DESC
+                """
+            )
+            for r in rows:
+                d = dict(r)
+                projects.append(
+                    {
+                        "name": d["name"],
+                        "engine": d["engine"],
+                        "version": d["version"],
+                        "game_path": d["game_path"],
+                        "language_original": d["language_original"],
+                        "language_translation": d["language_translation"],
+                        "created_at": d["created_at"],
+                        "updated_at": d["updated_at"],
+                    }
+                )
+        except Exception:
+            # Fallback: se o banco não estiver disponível, lê do sistema
+            # de arquivos (comportamento anterior).
+            for folder in self.projects_folder.iterdir():
+                if folder.is_dir():
+                    project_file = folder / "project.json"
+                    if project_file.exists():
+                        with open(
+                            project_file,
+                            "r",
+                            encoding="utf-8",
+                        ) as file:
+                            projects.append(json.load(file))
 
         return projects
 
